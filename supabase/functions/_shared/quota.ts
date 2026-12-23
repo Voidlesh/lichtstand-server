@@ -33,6 +33,8 @@ export async function beginRequest(
   model: string,
   images: number,
 ): Promise<string> {
+  // Mehr passt nicht in `int`, dann käme die Anfrage gar nicht bis in die SQL-Funktion.
+  if (!Number.isInteger(images) || images < 0 || images > 2 ** 31 - 1) throw new ApiError("invalid_request");
   const result = unwrap(
     await admin.rpc("begin_request", {
       p_user: userId,
@@ -47,9 +49,10 @@ export async function beginRequest(
 
 /**
  * Bucht die echten Kosten. Immer in `EdgeRuntime.waitUntil`, damit es auch läuft, wenn die App aufgelegt hat.
- * Scheitert es, bleibt die Reservierung stehen: zu viel gezählt, nie zu wenig.
+ * Scheitert es oder fehlen die Zahlen (`null`), bleibt die Reservierung stehen: zu viel gezählt, nie zu wenig.
  */
-export async function finishRequest(admin: Admin, requestId: string, usage: Usage): Promise<void> {
+export async function finishRequest(admin: Admin, requestId: string, usage: Usage | null): Promise<void> {
+  if (!usage) return log("usage_missing");
   try {
     unwrap(await admin.rpc("finish_request", { p_id: requestId, p_usage: usage }));
   } catch {
@@ -57,7 +60,10 @@ export async function finishRequest(admin: Admin, requestId: string, usage: Usag
   }
 }
 
-/** Strom abgebrochen, bevor die Endzahlen da waren: gemeldete Eingabe plus Höchstlänge der Ausgabe. */
-export function usageAfterAbort(reported: Omit<Usage, "output">, maxOutput: number): Usage {
-  return { ...reported, output: maxOutput };
+/**
+ * Strom abgebrochen, bevor die Endzahlen da waren: gemeldete Eingabe plus Höchstlänge der Ausgabe.
+ * Hat die KI noch keine Eingabe gemeldet, `null` übergeben und nie Nullen einsetzen.
+ */
+export function usageAfterAbort(reported: Omit<Usage, "output"> | null, maxOutput: number): Usage | null {
+  return reported && { ...reported, output: maxOutput };
 }

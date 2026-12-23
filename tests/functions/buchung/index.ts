@@ -7,10 +7,11 @@ import { handle } from "../_shared/serve.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 interface Probe {
-  /** "stream" bucht am Ende, "dead" beendet sich ohne zu buchen wie ein gestorbener Worker. */
-  mode: "stream" | "dead";
+  /** "stream" bucht am Ende, "crash" lässt den Worker am Speicherlimit sterben. */
+  mode: "stream" | "crash";
   hold_ms: number;
-  usage: Usage;
+  /** Null: Die KI hat noch nichts gemeldet. */
+  usage: Usage | null;
   max_output: number;
 }
 
@@ -21,7 +22,10 @@ export default {
     const { userId, admin } = await requireApp(req);
     const probe = await req.json() as Probe;
     const id = await beginRequest(admin, userId, "chat", "claude-sonnet-5-6", 0);
-    if (probe.mode === "dead") return Response.json({ id });
+    if (probe.mode === "crash") {
+      const memory: number[][] = [];
+      while (true) memory.push(new Array(1e6).fill(Math.random()));
+    }
 
     const encoder = new TextEncoder();
     let hungUp = false;

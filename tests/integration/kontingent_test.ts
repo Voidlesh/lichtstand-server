@@ -4,6 +4,7 @@ import {
   type Begin,
   begin,
   finish,
+  HAIKU,
   newAccount,
   OPUS,
   setSwitch,
@@ -13,7 +14,6 @@ import {
   test,
 } from "./_hilfe.ts";
 
-const HAIKU = "claude-haiku-5-5";
 const outcome = (result: Begin) => result.ok ? "ok" : result.code;
 
 async function book(user: string, day: string, microusd: number, images = 0): Promise<void> {
@@ -77,6 +77,26 @@ test("Jede Ablehnung einzeln, keine bucht etwas", async () => {
     assertEquals(result as unknown, expected);
     const [open] = await sql`select count(*) as n from public.requests where state = 'open'`;
     assertEquals([open!.n, await spend()], [0, {}], code);
+  }
+});
+
+test("Unbrauchbare Fotozahl: Ablehnung statt Fehler, die alte Anfrage wird trotzdem geschlossen", async () => {
+  const cases: [number | null, string][] = [
+    [null, "invalid_request"],
+    [-1, "invalid_request"],
+    [-(2 ** 31), "invalid_request"],
+    [2 ** 31 - 1, "photo_limit"], // mit dem Foto davor mehr, als in `int` passt
+  ];
+  for (const [images, code] of cases) {
+    const user = await newAccount();
+    const old = await begin(user, { images: 1, at: "2026-12-23T12:00:00Z" });
+    const before = await spend();
+    const result = await begin(user, { images, at: "2026-12-23T12:05:00Z" })
+      .catch(() => ({ ok: false, code: "geworfen" }));
+    assertEquals(result.code, code, String(images));
+    const rows = await sql`select id, state from public.requests where user_id = ${user}`;
+    assertEquals(rows.map((row) => ({ ...row })), [{ id: old.id, state: "expired" }], String(images));
+    assertEquals(await spend(), before);
   }
 });
 
@@ -161,6 +181,10 @@ test("Nachtlauf löscht alte Konten und Anfragen, spend bleibt", async () => {
   await book(active, "2026-09-23", 5); // 91 Tage
   await book(active, "2026-09-24", 7); // 90 Tage
   await sql`insert into public.spend values ('2026-01-01', 5)`;
+  await sql`delete from auth.audit_log_entries`;
+  await sql`insert into auth.audit_log_entries (id, payload, created_at) values
+    (gen_random_uuid(), '{"n": 1}', '2026-12-16T03:14:59Z'),
+    (gen_random_uuid(), '{"n": 2}', '2026-12-16T03:15:00Z')`; // genau 7 Tage
   await sql`select intern.nightly(${now}::timestamptz)`;
 
   const users = await sql`select id from auth.users where id in (${stale}, ${active})`;
@@ -168,6 +192,8 @@ test("Nachtlauf löscht alte Konten und Anfragen, spend bleibt", async () => {
   const kept = await sql`select cost_microusd from public.requests`;
   assertEquals(kept.map((row) => row.cost_microusd), [7]);
   assertEquals(await spend(), { "2026-01-01": 5 });
+  const audit = await sql`select payload ->> 'n' as n from auth.audit_log_entries`;
+  assertEquals(audit.map((row) => row.n), ["2"]);
 
   const jobs = await sql`select schedule, command, active from cron.job where jobname = 'nachtlauf'`;
   assertEquals(jobs.map((job) => ({ ...job })), [

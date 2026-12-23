@@ -1,5 +1,5 @@
 // Über die offene Schnittstelle erreicht niemand Tabellen oder Funktionen. Neue sind automatisch dabei.
-import { assert, assertEquals, assertNotEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import { API, invite, newSession, PUBLISHABLE, SONNET, sql, test, usesLeft } from "./_hilfe.ts";
 
 /** Postgres: kein Recht. Jeder andere Fehler hieße, dass der Test am Recht vorbeiging. */
@@ -114,8 +114,8 @@ test("Schema intern und GraphQL sind nicht erreichbar", async () => {
       headers,
       body: JSON.stringify({ query: "{ __typename }" }),
     });
-    await response.body?.cancel();
-    assertNotEquals(response.status, 200, `${who}: GraphQL`);
+    // Kong leitet an PostgREST weiter, dort ist graphql_public nicht freigegeben.
+    assertEquals([response.status, (await response.json()).code], [406, "PGRST106"], `${who}: GraphQL`);
   }
 });
 

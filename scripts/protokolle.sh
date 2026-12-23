@@ -1,19 +1,28 @@
 #!/usr/bin/env bash
-# Nach den Integrationstests: Kein benutzter Einladungscode darf in den Protokollen des Stapels stehen.
+# Nach den Integrationstests: Kein Einladungscode, Token oder Schlüssel der Tests darf in den Protokollen
+# des Stapels stehen. Ein Fund nennt nur Container und Anzahl, sonst stünde das Geheimnis im CI-Protokoll.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -s .codes.lokal ] || { echo "FEHLER: .codes.lokal fehlt oder ist leer, die Tests haben keinen Code notiert."; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Codes kommen auch klein geschrieben vor, Token nicht.
+grep -E '^[A-HJKMNP-Z2-9]{5}-?[A-HJKMNP-Z2-9]{5}$' .geheim.lokal > "$work/codes" || true
+grep -vxFf "$work/codes" .geheim.lokal > "$work/token" || true
+sed -nE 's/^SECRET_KEY="?([^"]+)"?$/\1/p' .env.lokal > "$work/key"
+for kind in codes token key; do
+  [ -s "$work/$kind" ] || { echo "FEHLER: nichts zum Suchen ($kind), zuerst die Integrationstests laufen lassen."; exit 1; }
+done
 fail=0
 for container in $(docker ps -aq); do
   name=$(docker inspect -f '{{.Name}}' "$container")
-  log=$(mktemp)
+  log="$work/log"
   docker logs "$container" > "$log" 2>&1
   echo "$name: $(wc -l < "$log") Zeilen"
-  if grep -qiFf .codes.lokal "$log"; then
-    echo "FEHLER: Einladungscode im Protokoll von $name"
-    grep -iFf .codes.lokal "$log" | head -3 | cut -c1-600
-    fail=1
-  fi
+  for kind in codes token key; do
+    flags=-cFf; [ $kind = codes ] && flags=-ciFf
+    count=$(grep $flags "$work/$kind" "$log" || true)
+    [ "$count" = 0 ] || { echo "FEHLER: $kind in $count Zeilen von $name"; fail=1; }
+  done
   # Unsere Functions müssen dort überhaupt protokollieren, sonst beweist die Suche nichts.
   case $name in *edge_runtime*) grep -q '"event":"request"' "$log" || { echo "FEHLER: keine Zeile von log.ts in $name"; fail=1; } ;; esac
 done

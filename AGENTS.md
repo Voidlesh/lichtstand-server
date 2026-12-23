@@ -15,9 +15,10 @@
 | Preise, Reservierungen und Grenzen stehen nur in SQL | `scripts/pruefe.sh` für den Umfang, sonst Durchsicht |
 | Umfang nur über `accountState()` | `scripts/pruefe.sh` |
 | Protokoll nur über `log()`, Fehler nur als `ApiError` mit festem Code | `scripts/pruefe.sh`, Typen in `log.ts`, `log_test.ts` |
-| Keine Einladungscodes in Protokollen | `scripts/protokolle.sh` |
-| 401 nur bei schlechtem Token oder fehlendem Konto, nie bei einer Störung | `auth.ts`, Durchsicht |
+| Keine Einladungscodes, Token oder Schlüssel in Protokollen | `scripts/protokolle.sh` |
+| 401 nur bei schlechtem oder abgelaufenem Token oder fehlendem Konto, nie bei einer Störung oder nach einem Schlüsselwechsel | `auth_test.ts` |
+| Hat die KI noch keine Eingabe gemeldet: `usageAfterAbort(null, …)`, nie Nullen einsetzen | Typ, `quota_test.ts`, Gegenprobe. Dass niemand Nullen übergibt: Durchsicht |
 | Keine Schlüssel und keine Adresse eines echten Projekts im Repo | `scripts/pruefe.sh` |
 | Test-Functions werden nie veröffentlicht | `scripts/pruefe.sh`, `.gitignore` |
-| Gleiche feste Fassungen in jeder `deno.json` | `scripts/pruefe.sh`, `deno.lock` |
+| Gleiche feste Fassungen in jeder `deno.json`, Actions nur mit festem Commit | `scripts/pruefe.sh`, `deno.lock` |
 | Ein Test für einen Schutz wird ohne ihn rot | `deno task gegenprobe`, neuen Schutz dort eintragen |

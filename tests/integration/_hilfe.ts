@@ -24,6 +24,7 @@ export const sql = postgres(env("DB_URL"), {
 
 export const SONNET = "claude-sonnet-5-6";
 export const OPUS = "claude-opus-5-6";
+export const HAIKU = "claude-haiku-5-5";
 
 /** Offene Verbindungen des Pools sind gewollt. Jeder Test beginnt mit leeren Büchern. */
 export function test(name: string, fn: () => Promise<void>): void {
@@ -52,10 +53,14 @@ export async function setSwitch(key: string, value: string): Promise<void> {
     on conflict (key) do update set value = excluded.value`;
 }
 
+/** Für scripts/protokolle.sh: Nichts davon darf in einem Protokoll stehen. */
+async function noteSecrets(...values: string[]): Promise<void> {
+  await Deno.writeTextFile(".geheim.lokal", values.map((value) => `${value}\n`).join(""), { append: true });
+}
+
 export async function invite(uses = 1, expiresInSeconds = 3600): Promise<string> {
   const code = newCode();
-  // Für scripts/protokolle.sh, mit und ohne Strich.
-  await Deno.writeTextFile(".codes.lokal", `${code}\n${code.replace("-", "")}\n`, { append: true });
+  await noteSecrets(code, code.replace("-", ""));
   const expires = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
   await sql`insert into public.invites (code_hash, tier, uses_left, expires_at)
     values (${await hashCode(code)}, 'alle', ${uses}, ${expires})`;
@@ -91,6 +96,7 @@ export async function newSession(): Promise<Session> {
   const response = await signup(await invite());
   const body = await response.json();
   assertEquals(response.status, 200, `Anmelden: ${body.code ?? body.error_code}`);
+  await noteSecrets(body.access_token, body.refresh_token);
   return { userId: body.user.id, token: body.access_token, refresh: body.refresh_token };
 }
 
@@ -119,7 +125,7 @@ export interface Begin {
 
 export async function begin(
   user: string,
-  { kind = "chat", model = SONNET, images = 0, at = new Date().toISOString() } = {},
+  { kind = "chat", model = SONNET, images = 0 as number | null, at = new Date().toISOString() } = {},
 ): Promise<Begin> {
   const [row] = await sql`
     select intern.begin_request(${user}::uuid, ${kind}, ${model}, ${images}::int, ${at}::timestamptz) as r`;

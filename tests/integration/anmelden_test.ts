@@ -84,33 +84,43 @@ test("Hook aus: auch dann entsteht ohne gültigen Code kein Konto", async () => 
   });
 });
 
-test("Andere Wege zum Konto: E-Mail und Admin-Schnittstelle scheitern ohne Code", async () => {
-  const before = await userCount();
-  const code = await invite();
-  const mail = { email: "test@example.com", password: "nur-ein-test-1" };
-  const attempts = [
-    fetch(`${API}/auth/v1/signup`, {
-      method: "POST",
-      headers: { apikey: PUBLISHABLE, "content-type": "application/json" },
-      body: JSON.stringify({ ...mail, data: { invite: code } }),
-    }),
-    fetch(`${API}/auth/v1/otp`, {
-      method: "POST",
-      headers: { apikey: PUBLISHABLE, "content-type": "application/json" },
-      body: JSON.stringify({ email: mail.email, create_user: true }),
-    }),
-    fetch(`${API}/auth/v1/admin/users`, {
+const MAIL = { email: "test@example.com", password: "nur-ein-test-1" };
+
+test("Admin-Schnittstelle: Dort läuft kein Hook, der Trigger wirft trotzdem", async () => {
+  const create = async (metadata: Record<string, unknown>) => {
+    const response = await fetch(`${API}/auth/v1/admin/users`, {
       method: "POST",
       headers: { apikey: SECRET, "content-type": "application/json" },
-      body: JSON.stringify(mail),
-    }),
+      body: JSON.stringify({ ...MAIL, user_metadata: metadata }),
+    });
+    const { id, message } = await response.json();
+    if (id) await sql`delete from auth.users where id = ${id}`;
+    return [response.status, message];
+  };
+  assertEquals(await create({}), [500, "invite_invalid"]);
+  assertEquals(await create({ invite: "AAAAA-AAAAA" }), [500, "invite_invalid"]);
+  assertEquals(await create({ invite: await invite() }), [200, undefined], "Gegenstück: mit Code geht es");
+});
+
+test("E-Mail und Telefon sind als Anbieter aus, auch mit gültigem Code", async () => {
+  const before = await userCount();
+  const code = await invite(10);
+  const attempts: [string, Record<string, unknown>, string][] = [
+    ["signup", MAIL, "email_provider_disabled"],
+    ["otp", { email: MAIL.email, create_user: true }, "email_provider_disabled"],
+    ["signup", { phone: "491700000000", password: MAIL.password }, "phone_provider_disabled"],
+    ["otp", { phone: "491700000000", create_user: true }, "phone_provider_disabled"],
   ];
-  for (const response of await Promise.all(attempts)) {
-    await response.body?.cancel();
-    assert(response.status >= 400, `Status ${response.status}`);
+  for (const [path, body, expected] of attempts) {
+    const response = await fetch(`${API}/auth/v1/${path}`, {
+      method: "POST",
+      headers: { apikey: PUBLISHABLE, "content-type": "application/json" },
+      body: JSON.stringify({ ...body, data: { invite: code } }),
+    });
+    assertEquals((await response.json()).error_code, expected, `${path} ${Object.keys(body)[0]}`);
   }
   assertEquals(await userCount(), before);
-  assertEquals(await usesLeft(code), 1);
+  assertEquals(await usesLeft(code), 10);
 });
 
 test("Zwei gleichzeitig mit einem Code für eine Nutzung: genau eine klappt", async () => {

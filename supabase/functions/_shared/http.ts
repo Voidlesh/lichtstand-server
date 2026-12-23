@@ -1,6 +1,7 @@
 // Antworten, in allen Functions gleich.
 
 const STATUS = {
+  invalid_request: 400,
   unauthorized: 401,
   blocked: 403,
   model_not_allowed: 403,

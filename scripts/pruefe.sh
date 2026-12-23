@@ -20,6 +20,12 @@ hits=$(grep -rnwiE 'abo|pro|premium|subscription' supabase/functions supabase/mi
 hits=$(grep -rnE 'sk-ant-|sb_secret_[A-Za-z0-9]|eyJ[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY|https://[a-z0-9]{20}\.supabase\.co' . --exclude-dir=.git --exclude-dir=node_modules --exclude=pruefe.sh --exclude=.env.lokal)
 [ -n "$hits" ] && report "Schlüssel oder Adresse eines echten Projekts im Repo." "$(echo "$hits" | cut -c1-80)"
 
+hits=$(grep -nE 'uses:' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40}( |$)')
+[ -n "$hits" ] && report "Action ohne festen Commit. Lösung: volle SHA, Fassung als Kommentar." "$hits"
+
+hits=$(grep -nE '"(jsr|npm):' deno.json | grep -vE '@[0-9]+\.[0-9]+\.[0-9]+(/|")')
+[ -n "$hits" ] && report "Keine feste Fassung in deno.json." "$hits"
+
 # Tabellen: RLS, Rechte und Freigabe stehen in derselben Migration.
 for file in supabase/migrations/*.sql; do
   for table in $(sed -nE 's/^create table (public\.[a-z_]+).*/\1/p' "$file"); do

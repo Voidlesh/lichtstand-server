@@ -1,7 +1,7 @@
 // Einzige Stelle, die etwas ins Protokoll schreibt. Nur feste Werte, nie Text aus Anfragen oder Fehlern.
 import type { ErrorCode } from "./http.ts";
 
-type LogEvent = "request" | "finish_failed";
+type LogEvent = "request" | "finish_failed" | "usage_missing";
 
 interface LogFields {
   kind?: "chat" | "meal" | "cards" | "research";

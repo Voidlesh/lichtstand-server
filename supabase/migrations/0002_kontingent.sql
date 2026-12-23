@@ -7,7 +7,8 @@ create table public.requests (
   at timestamptz not null,
   kind text not null,
   model text not null,
-  state text not null default 'open' check (state in ('open', 'done')),
+  -- expired: nach 3 Minuten zwangsweise geschlossen, die Reservierung gilt als Kosten.
+  state text not null default 'open' check (state in ('open', 'expired', 'done')),
   day date not null,
   cost_microusd bigint not null check (cost_microusd >= 0),
   images int not null default 0 check (images >= 0),
@@ -39,7 +40,7 @@ insert into public.switches (key, value) values
   ('monthly_cap_microusd', '20000000'), ('daily_cap_microusd', '3000000');
 
 -- Mikrodollar je Million Token. Quelle: platform.claude.com/docs/en/about-claude/pricing, 23.12.2026.
--- choice ist der Name in tiers.models. Haiku gilt nur bis 100 000 Token Eingabe.
+-- choice ist der Name in tiers.models.
 create table intern.prices (
   model text primary key,
   choice text,
@@ -52,6 +53,18 @@ insert into intern.prices values
   ('claude-sonnet-5-6', 'standard', 2000000, 2500000, 100000, 10000000),
   ('claude-opus-5-6', 'thorough', 4000000, 5000000, 200000, 20000000),
   ('claude-haiku-5-5', null, 100000, 125000, 10000, 500000);
+
+-- Ab dieser Länge der Eingabe, Cache mitgezählt, gilt der höhere Preis für den ganzen Aufruf.
+create table intern.long_prices (
+  model text primary key references intern.prices,
+  above_input bigint not null,
+  input bigint not null,
+  cache_write bigint not null,
+  cache_read bigint not null,
+  output bigint not null
+);
+insert into intern.long_prices values
+  ('claude-haiku-5-5', 100000, 500000, 625000, 50000, 2500000);
 
 -- Erlaubte Paare aus Art und Modell mit dem Betrag, der vor dem Aufruf gebucht wird.
 create table intern.reservations (
@@ -149,9 +162,12 @@ begin
   end if;
 
   -- Worker gestorben: Die Reservierung bleibt als Kosten stehen.
-  update public.requests set state = 'done'
+  update public.requests set state = 'expired'
   where user_id = p_user and state = 'open' and at < p_now - interval '3 minutes';
 
+  if p_images is null or p_images < 0 then
+    return '{"ok": false, "code": "invalid_request"}';
+  end if;
   if not intern.is_on('ai') then
     return '{"ok": false, "code": "ai_off"}';
   end if;
@@ -170,7 +186,7 @@ begin
   if (select count(*) from public.requests where user_id = p_user and state = 'open') >= 2 then
     return '{"ok": false, "code": "busy"}';
   end if;
-  if p_images > 0 and intern.photos_used(p_user, v_day) + p_images > v_tier.photos_per_day then
+  if p_images > 0 and intern.photos_used(p_user, v_day)::bigint + p_images > v_tier.photos_per_day then
     return '{"ok": false, "code": "photo_limit"}';
   end if;
   if intern.week_used(p_user, v_day) >= v_tier.weekly_microusd then
@@ -206,12 +222,13 @@ as $$ select intern.begin_request(p_user, p_kind, p_model, p_images, now()) $$;
 
 -- Bucht die Differenz zwischen Reservierung und echten Kosten, höchstens einmal je Anfrage und
 -- auch dann, wenn das Konto inzwischen gelöscht ist. Bei unbrauchbaren Zahlen bleibt die Reservierung.
+-- Kommt der Abschluss erst nach dem Zwangsschließen, bucht er nur noch nach oben.
 create function public.finish_request(p_id uuid, p_usage jsonb) returns void
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_request public.requests;
-  v_price intern.prices;
+  v_price record;
   v_input int := (p_usage ->> 'input')::int;
   v_cache_write int := (p_usage ->> 'cache_write')::int;
   v_cache_read int := (p_usage ->> 'cache_read')::int;
@@ -227,15 +244,26 @@ begin
   if not found or v_request.state = 'done' then
     return;
   end if;
-  select * into strict v_price from intern.prices where model = v_request.model;
+  select input, cache_write, cache_read, output into v_price from intern.long_prices
+  where model = v_request.model and v_input::bigint + v_cache_write + v_cache_read > above_input;
+  if not found then
+    select input, cache_write, cache_read, output into strict v_price from intern.prices
+    where model = v_request.model;
+  end if;
   v_cost := ceil((v_input::numeric * v_price.input + v_cache_write::numeric * v_price.cache_write
     + v_cache_read::numeric * v_price.cache_read + v_output::numeric * v_price.output) / 1000000);
+  if v_request.state = 'expired' then
+    v_cost := greatest(v_cost, v_request.cost_microusd);
+  end if;
 
   update public.requests set state = 'done', cost_microusd = v_cost,
     input = v_input, cache_write = v_cache_write, cache_read = v_cache_read, output = v_output
   where id = p_id;
   update public.spend set microusd = microusd + v_cost - v_request.cost_microusd
   where day = v_request.day;
+  if not found then
+    raise exception 'spend_missing';
+  end if;
 end
 $$;
 
@@ -250,6 +278,8 @@ begin
   delete from auth.users u using public.accounts a
   where a.user_id = u.id and a.last_seen < intern.berlin_day(p_now) - 180;
   delete from public.requests where day < intern.berlin_day(p_now) - 90;
+  -- Supabase Auth notiert hier jede Anmeldung und Löschung mit der vollen Kennung des Kontos.
+  delete from auth.audit_log_entries where created_at < p_now - interval '7 days';
 end
 $$;
 

@@ -4,6 +4,7 @@ import {
   begin,
   callFunction,
   finish,
+  HAIKU,
   newAccount,
   newSession,
   OPUS,
@@ -22,10 +23,10 @@ const COST = 12_500;
 /** Dieselbe Eingabe, aber 6000 Token Ausgabe (60000). */
 const COST_ABORTED = 67_500;
 
-const probe = (token: string, mode: string, hold_ms: number, signal?: AbortSignal) =>
+const probe = (token: string, mode: string, hold_ms: number, signal?: AbortSignal, usage: unknown = USAGE) =>
   callFunction("buchung", token, {
     method: "POST",
-    body: JSON.stringify({ mode, hold_ms, usage: USAGE, max_output: 6000 }),
+    body: JSON.stringify({ mode, hold_ms, usage, max_output: 6000 }),
     signal,
   });
 
@@ -56,6 +57,20 @@ test("App legt mitten im Strom auf: Eingabe plus Höchstausgabe gebucht", async 
   assertEquals(await spendTotal(), COST_ABORTED);
 });
 
+test("App legt auf, bevor die KI etwas gemeldet hat: Reservierung bleibt", async () => {
+  const { userId, token } = await newSession();
+  const abort = new AbortController();
+  const response = await probe(token, "stream", 2000, abort.signal, null);
+  await response.body!.getReader().read();
+  abort.abort();
+  // Länger als der Strom gedauert hätte: Eine falsche Buchung wäre jetzt da.
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  assertEquals([await openRequests(), await spendTotal()], [1, RESERVED]);
+  const later = new Date(Date.now() + 200_000).toISOString();
+  assertEquals((await begin(userId, { at: later })).ok, true);
+  assertEquals(await spendTotal(), 2 * RESERVED);
+});
+
 test("Konto während des Stroms gelöscht: spend stimmt danach auf den Mikrodollar", async () => {
   const { userId, token } = await newSession();
   await sql`insert into public.spend values (intern.berlin_day(now()), 111)`;
@@ -80,12 +95,16 @@ test("Konto während des Stroms gelöscht: spend stimmt danach auf den Mikrodoll
   }
 });
 
-test("Worker stirbt ohne zu buchen: Reservierung bleibt, nach 3 Minuten geht es weiter", async () => {
+test("Worker stirbt am Speicherlimit: Reservierung bleibt, nach 3 Minuten geht es weiter", async () => {
   const { userId, token } = await newSession();
-  const dead: string[] = [];
-  for (let i = 0; i < 2; i++) dead.push((await (await probe(token, "dead", 0)).json()).id);
-  assertEquals((await probe(token, "dead", 0)).status, 429, "zwei offene, also busy");
-  assertEquals(await spendTotal(), 2 * RESERVED);
+  for (let i = 0; i < 2; i++) {
+    const response = await probe(token, "crash", 0);
+    // Diese Antwort kommt von der Laufzeit. Von uns wäre es {"type":"error","code":…}.
+    assertEquals([response.status, (await response.json()).type], [500, undefined]);
+  }
+  const busy = await probe(token, "crash", 0);
+  assertEquals([busy.status, (await busy.json()).code], [429, "busy"]);
+  assertEquals([await openRequests(), await spendTotal()], [2, 2 * RESERVED]);
 
   const inSeconds = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
   assertEquals((await begin(userId, { at: inSeconds(150) })).code, "busy");
@@ -93,8 +112,65 @@ test("Worker stirbt ohne zu buchen: Reservierung bleibt, nach 3 Minuten geht es 
   assertEquals(await spendTotal(), 3 * RESERVED);
   const [week] = await sql`select intern.week_used(${userId}, intern.berlin_day(now())) as used`;
   assertEquals(week!.used, 3 * RESERVED, "zählt auch in der Woche des Nutzers");
-  for (const id of dead) await finish(id, USAGE);
-  assertEquals(await spendTotal(), 3 * RESERVED, "verspätetes Buchen ändert nichts");
+});
+
+test("Abschluss nach dem Zwangsschließen: einmal nach oben, nie nach unten", async () => {
+  for (const { output, booked } of [{ output: 40_000, booked: 400_000 }, { output: 100, booked: RESERVED }]) {
+    await sql`truncate public.requests, public.spend`;
+    const user = await newAccount();
+    const { id } = await begin(user, { at: "2026-12-23T12:00:00Z" });
+    await begin(user, { at: "2026-12-23T12:05:00Z" });
+    const state = async () => {
+      const [row] = await sql`select state, cost_microusd, output from public.requests where id = ${id}`;
+      return { ...row };
+    };
+    assertEquals(await state(), { state: "expired", cost_microusd: RESERVED, output: 0 });
+    await Promise.all([finish(id, { output }), finish(id, { output })]);
+    await finish(id, { output: 90_000 });
+    assertEquals(await state(), { state: "done", cost_microusd: booked, output });
+    assertEquals(await spend(), { "2026-12-23": booked + RESERVED });
+  }
+});
+
+test("Kosten über der Reservierung und sehr große Zahlen werden voll gebucht", async () => {
+  const user = await newAccount();
+  const max = 2 ** 31 - 1;
+  const { id } = await begin(user, { model: OPUS });
+  await finish(id, { output: 40_000 });
+  assertEquals(await spendTotal(), 800_000);
+
+  const huge = await begin(await newAccount());
+  await finish(huge.id, { input: max, cache_write: max, cache_read: max, output: max });
+  // 2147483647 × (2 + 2,5 + 0,1 + 10) Mikrodollar, aufgerundet
+  assertEquals(await spendTotal(), 800_000 + 31_353_261_247);
+  assertEquals((await begin(user)).code, "budget_used");
+});
+
+test("Tageszeile fehlt: Abschluss wirft, statt still nichts zu buchen", async () => {
+  const { id } = await begin(await newAccount());
+  await sql`delete from public.spend`;
+  await assertRejects(() => finish(id, USAGE), Error, "spend_missing");
+  assertEquals(await openRequests(), 1);
+});
+
+test("Löschen gleichzeitig mit neuer Anfrage und Abschluss: nichts hängt, jede Buchung zählt", async () => {
+  for (let round = 0; round < 15; round++) {
+    await sql`truncate public.requests, public.spend`;
+    const { userId, token } = await newSession();
+    const running = await begin(userId);
+    const [removed, started] = await Promise.all([
+      callFunction("account", token, { method: "DELETE" }),
+      begin(userId).catch(() => ({ ok: false, code: "geworfen" })),
+      finish(running.id, USAGE),
+    ]);
+    assertEquals(removed.status, 204);
+    assert(started.ok || started.code === "unauthorized", `Durchlauf ${round}: ${started.code}`);
+    const [left] = await sql`select
+      (select count(*) from public.accounts where user_id = ${userId}) as accounts,
+      (select count(*) from public.requests where user_id = ${userId}) as linked,
+      (select sum(cost_microusd) from public.requests)::bigint as booked`;
+    assertEquals({ ...left }, { accounts: 0, linked: 0, booked: await spendTotal() });
+  }
 });
 
 test("Auch eine Ablehnung schließt liegengebliebene Anfragen", async () => {
@@ -153,14 +229,30 @@ test("Preise gegen von Hand gerechnete Beispiele, angebrochene Mikrodollar aufge
   const cases = [
     { kind: "chat", model: "claude-sonnet-5-6", usage, cost: 45_000 },
     { kind: "chat", model: OPUS, usage, cost: 90_000 },
-    { kind: "cards", model: "claude-haiku-5-5", usage, cost: 2500 },
+    { kind: "cards", model: HAIKU, usage, cost: 2500 },
+    // Haiku: bis 100000 Token Eingabe samt Cache der kleine Preis, darüber für alles der große.
+    { kind: "cards", model: HAIKU, usage: { input: 100_000, output: 1000 }, cost: 10_500 },
+    { kind: "cards", model: HAIKU, usage: { input: 100_001, output: 1000 }, cost: 52_501 },
+    {
+      kind: "cards",
+      model: HAIKU,
+      usage: { input: 20_000, cache_write: 30_000, cache_read: 50_000, output: 1000 },
+      cost: 6750,
+    },
+    {
+      kind: "cards",
+      model: HAIKU,
+      usage: { input: 20_000, cache_write: 30_000, cache_read: 50_001, output: 1000 },
+      cost: 33_751,
+    },
+    { kind: "chat", model: "claude-sonnet-5-6", usage: { input: 150_000 }, cost: 300_000 },
     { kind: "chat", model: "claude-sonnet-5-6", usage: { cache_read: 1 }, cost: 1 },
   ];
   for (const { kind, model, usage, cost } of cases) {
     await sql`truncate public.requests, public.spend`;
     const { id } = await begin(await newAccount(), { kind, model });
     await finish(id, usage);
-    assertEquals(await spendTotal(), cost, model);
+    assertEquals(await spendTotal(), cost, `${model} ${JSON.stringify(usage)}`);
   }
 });
 
@@ -168,6 +260,7 @@ test("Unbrauchbare Zahlen: Reservierung bleibt stehen", async () => {
   const { id } = await begin(await newAccount());
   await assertRejects(() => finish(id, { output: -1 }));
   await assertRejects(() => sql`select public.finish_request(${id}::uuid, '{"input": 1}'::jsonb)`);
+  await assertRejects(() => finish(id, { input: 2 ** 31 }));
   assertEquals(await spendTotal(), RESERVED);
   assert(await openRequests() === 1);
 });
