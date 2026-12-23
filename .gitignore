@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.beispiel
+supabase/.temp/
+supabase/.branches/
+supabase/signing_keys.json
+node_modules/
