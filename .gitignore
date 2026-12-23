@@ -5,3 +5,5 @@ supabase/.temp/
 supabase/.branches/
 supabase/signing_keys.json
 node_modules/
+supabase/functions/buchung/
+.codes.lokal

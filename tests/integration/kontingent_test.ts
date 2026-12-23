@@ -1,0 +1,176 @@
+// Jede Ablehnung, Wochen- und Tageswechsel, Nachtlauf. Die Zeit geben die Tests als p_now vor.
+import { assertEquals } from "@std/assert";
+import {
+  type Begin,
+  begin,
+  finish,
+  newAccount,
+  OPUS,
+  setSwitch,
+  SONNET,
+  spend,
+  sql,
+  test,
+} from "./_hilfe.ts";
+
+const HAIKU = "claude-haiku-5-5";
+const outcome = (result: Begin) => result.ok ? "ok" : result.code;
+
+async function book(user: string, day: string, microusd: number, images = 0): Promise<void> {
+  await sql`insert into public.requests (user_id, at, kind, model, state, day, cost_microusd, images)
+    values (${user}, ${day}::date, 'chat', ${SONNET}, 'done', ${day}, ${microusd}, ${images})`;
+}
+
+test("Angenommen: volle Reservierung steht sofort in requests und spend", async () => {
+  const cases = [
+    { kind: "chat", model: SONNET, reserved: 300_000 },
+    { kind: "chat", model: OPUS, reserved: 550_000 },
+    { kind: "meal", model: SONNET, reserved: 300_000 },
+    { kind: "cards", model: HAIKU, reserved: 300_000 },
+    { kind: "research", model: SONNET, reserved: 400_000 },
+  ];
+  let total = 0;
+  for (const { kind, model, reserved } of cases) {
+    const result = await begin(await newAccount(), { kind, model, at: "2026-12-23T12:00:00Z" });
+    assertEquals([result.ok, result.day, result.reserved], [true, "2026-12-23", reserved]);
+    const [row] = await sql`select state, cost_microusd from public.requests where id = ${result.id}`;
+    assertEquals({ ...row }, { state: "open", cost_microusd: reserved });
+    total += reserved;
+    assertEquals(await spend(), { "2026-12-23": total });
+  }
+});
+
+test("Jede Ablehnung einzeln, keine bucht etwas", async () => {
+  const at = "2026-12-23T12:00:00Z";
+  const day = "2026-12-23";
+  const cases: Record<string, (user: string) => Promise<Begin>> = {
+    unauthorized: () => begin(crypto.randomUUID(), { at }),
+    ai_off: async (user) => {
+      await setSwitch("ai", "off");
+      return await begin(user, { at });
+    },
+    blocked: async (user) => {
+      await sql`update public.accounts set blocked = true where user_id = ${user}`;
+      return await begin(user, { at });
+    },
+    model_not_allowed: (user) => begin(user, { model: HAIKU, at }),
+    photo_limit: async (user) => {
+      await book(user, day, 0, 29);
+      return await begin(user, { images: 2, at });
+    },
+    quota_used: async (user) => {
+      await book(user, day, 1_500_000);
+      return await begin(user, { at });
+    },
+    budget_used: async (user) => {
+      await setSwitch("daily_cap_microusd", "299999");
+      return await begin(user, { at });
+    },
+  };
+  for (const [code, run] of Object.entries(cases)) {
+    await sql`truncate public.requests`;
+    await setSwitch("ai", "on");
+    const result = await run(await newAccount());
+    const expected = code === "quota_used"
+      ? { ok: false, code, resets_at: "2026-12-27T23:00:00Z" }
+      : { ok: false, code };
+    assertEquals(result as unknown, expected);
+    const [open] = await sql`select count(*) as n from public.requests where state = 'open'`;
+    assertEquals([open!.n, await spend()], [0, {}], code);
+  }
+});
+
+test("Schalter fehlt oder ist unlesbar: lieber zu als offen", async () => {
+  const user = await newAccount();
+  await sql`delete from public.switches where key = 'ai'`;
+  assertEquals(outcome(await begin(user)), "ai_off");
+  await setSwitch("ai", "on");
+  for (const key of ["daily_cap_microusd", "monthly_cap_microusd"]) {
+    await setSwitch(key, "viel");
+    assertEquals(outcome(await begin(user)), "budget_used");
+    await sql`delete from public.switches where key = ${key}`;
+    assertEquals(outcome(await begin(user)), "budget_used");
+    await setSwitch(key, "20000000");
+  }
+  assertEquals(outcome(await begin(user)), "ok");
+});
+
+test("Modell: nur erlaubte Paare, bei chat zählt die Stufe", async () => {
+  const user = await newAccount();
+  assertEquals(outcome(await begin(user, { kind: "meal", model: OPUS })), "model_not_allowed");
+  assertEquals(outcome(await begin(user, { kind: "anderes" })), "model_not_allowed");
+  assertEquals(outcome(await begin(user, { model: "claude-anderes" })), "model_not_allowed");
+  await sql`insert into public.tiers values ('test_klein', 1500000, 30, '{standard}', true, true, true)
+    on conflict do nothing`;
+  await sql`update public.accounts set tier = 'test_klein' where user_id = ${user}`;
+  assertEquals(outcome(await begin(user, { model: OPUS })), "model_not_allowed");
+  assertEquals(outcome(await begin(user)), "ok");
+});
+
+test("Fotos: genau bis zur Grenze, ohne Foto geht es weiter, um Mitternacht neu", async () => {
+  const user = await newAccount();
+  await book(user, "2026-12-23", 0, 29);
+  const evening = "2026-12-23T22:59:59Z"; // 23:59:59 in Berlin
+  assertEquals(outcome(await begin(user, { images: 1, at: evening })), "ok");
+  assertEquals(outcome(await begin(user, { images: 1, at: evening })), "photo_limit");
+  assertEquals(outcome(await begin(user, { images: 0, at: evening })), "ok");
+  const other = await newAccount();
+  await book(other, "2026-12-23", 0, 30);
+  assertEquals(outcome(await begin(other, { images: 30, at: "2026-12-23T23:00:00Z" })), "ok");
+});
+
+test("Woche beginnt Montag 00:00 in Berlin, im Winter, im Sommer und bei der Umstellung", async () => {
+  const mondays = [
+    "2026-12-27T23:00:00Z", // Winter
+    "2026-07-05T22:00:00Z", // Sommer
+    "2026-03-29T22:00:00Z", // Sonntag davor Wechsel auf Sommerzeit
+    "2026-10-25T23:00:00Z", // Sonntag davor Wechsel auf Winterzeit
+  ];
+  for (const monday of mondays) {
+    const user = await newAccount();
+    const sunday = new Date(Date.parse(monday) - 1000).toISOString();
+    const [row] = await sql`select intern.berlin_day(${sunday}::timestamptz)::text as day`;
+    await book(user, row!.day, 1_500_000);
+    const before = await begin(user, { at: sunday });
+    assertEquals([before.code, before.resets_at], ["quota_used", monday]);
+    assertEquals(outcome(await begin(user, { at: monday })), "ok", monday);
+  }
+});
+
+test("Wer noch Rest hat, darf fragen, auch wenn die Reservierung größer ist", async () => {
+  const user = await newAccount();
+  await book(user, "2026-12-23", 1_499_999);
+  assertEquals(outcome(await begin(user, { at: "2026-12-23T12:00:00Z" })), "ok");
+  assertEquals(outcome(await begin(user, { at: "2026-12-23T12:00:00Z" })), "quota_used");
+});
+
+test("10 gleichzeitige Anfragen: genau 2 offen, der Rest busy", async () => {
+  const user = await newAccount();
+  const results = await Promise.all(Array.from({ length: 10 }, () => begin(user)));
+  assertEquals(results.map(outcome).sort(), [...Array(8).fill("busy"), "ok", "ok"]);
+  await finish(results.find((result) => result.ok)!.id);
+  assertEquals(outcome(await begin(user)), "ok");
+});
+
+test("Nachtlauf löscht alte Konten und Anfragen, spend bleibt", async () => {
+  const [stale, active] = [await newAccount(), await newAccount()];
+  const now = "2026-12-23T03:15:00Z";
+  await sql`update public.accounts set last_seen = '2026-12-23'`;
+  await sql`update public.accounts set last_seen = '2026-06-25' where user_id = ${stale}`; // 181 Tage
+  await sql`update public.accounts set last_seen = '2026-06-26' where user_id = ${active}`; // 180 Tage
+  await book(active, "2026-09-23", 5); // 91 Tage
+  await book(active, "2026-09-24", 7); // 90 Tage
+  await sql`insert into public.spend values ('2026-01-01', 5)`;
+  await sql`select intern.nightly(${now}::timestamptz)`;
+
+  const users = await sql`select id from auth.users where id in (${stale}, ${active})`;
+  assertEquals(users.map((user) => user.id), [active]);
+  const kept = await sql`select cost_microusd from public.requests`;
+  assertEquals(kept.map((row) => row.cost_microusd), [7]);
+  assertEquals(await spend(), { "2026-01-01": 5 });
+
+  const jobs = await sql`select schedule, command, active from cron.job where jobname = 'nachtlauf'`;
+  assertEquals(jobs.map((job) => ({ ...job })), [
+    { schedule: "15 3 * * *", command: "select intern.nightly(now())", active: true },
+  ]);
+});
