@@ -1,6 +1,6 @@
 // Die Skripte des Betreibers, so aufgerufen wie von Hand.
 import { assert, assertEquals, assertMatch } from "@std/assert";
-import { API, begin, newAccount, newSession, SECRET, signup, sql, test } from "./_hilfe.ts";
+import { API, begin, newAccount, newSession, noteSecrets, SECRET, signup, sql, test } from "./_hilfe.ts";
 
 async function script(name: string, ...args: string[]): Promise<{ code: number; text: string }> {
   const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
@@ -17,6 +17,7 @@ test("einladung.ts: Code funktioniert, gespeichert ist nur der Hash", async () =
   assertEquals(code, 0, text);
   const invite = text.trim().split("\n").at(-1)!;
   assertMatch(invite, /^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$/);
+  await noteSecrets(invite, invite.replace("-", ""));
   const [row] = await sql`select uses_left, round(extract(epoch from expires_at - now()) / 86400) as days
     from public.invites order by expires_at desc limit 1`;
   assertEquals([row!.uses_left, Number(row!.days)], [2, 3]);

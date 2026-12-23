@@ -9,12 +9,13 @@ hits=$(grep -rnE '\bconsole\b' supabase/functions scripts tests --include='*.ts'
 [ -n "$hits" ] && report "Protokoll außerhalb von log.ts. Lösung: log() benutzen, in Skripten print()." "$hits"
 
 hits=$(grep -rnE 'Deno\.(stdout|stderr)|String\((e|err|error|caught)\)|(e|err|error|caught)\.(message|stack|details|hint)\b' supabase/functions --include='*.ts')
+hits+=$(grep -rn 'apiMessage' supabase/functions --include='*.ts' | grep -v '^supabase/functions/_shared/anthropic.ts:')
 [ -n "$hits" ] && report "Fremder Fehlertext könnte ins Protokoll oder in eine Antwort geraten. Lösung: ApiError mit festem Code." "$hits"
 
 hits=$(grep -rnE 'weekly_microusd|photos_per_day|mcp_read|mcp_write' supabase/functions scripts --include='*.ts' | grep -v '^supabase/functions/_shared/quota.ts:')
 [ -n "$hits" ] && report "Umfang außerhalb von quota.ts. Lösung: accountState() benutzen." "$hits"
 
-hits=$(grep -rnwiE 'abo|pro|premium|subscription' supabase/functions supabase/migrations scripts --include='*.ts' --include='*.sql')
+hits=$(grep -rnwiE 'abo|pro|premium|subscription' supabase/functions supabase/migrations scripts --include='*.ts' --include='*.sql' --include='*.md')
 [ -n "$hits" ] && report "Kein Abo und kein „Pro“ in Texten oder Feldern." "$hits"
 
 hits=$(grep -rnE 'sk-ant-|sb_secret_[A-Za-z0-9]|eyJ[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY|https://[a-z0-9]{20}\.supabase\.co' . --exclude-dir=.git --exclude-dir=node_modules --exclude=pruefe.sh --exclude=.env.lokal)

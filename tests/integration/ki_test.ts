@@ -1,0 +1,493 @@
+// Function `ai` gegen das nachgestellte Anthropic. Kosten sind von Hand gerechnet, in Mikrodollar.
+//
+// USAGE bei Sonnet:  2 100 × 2 + 1 000 × 2,50 + 5 000 × 0,10 + 88 × 10 = 4 200 + 2 500 + 500 + 880 = 8 080
+// USAGE bei Opus:    2 100 × 4 + 1 000 × 5    + 5 000 × 0,20 + 88 × 20 = 8 400 + 5 000 + 1 000 + 1 760 = 16 160
+// Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
+import { assert, assertEquals, assertFalse } from "@std/assert";
+import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";
+import { newSession, setSwitch, spendTotal, sql, test, until } from "./_hilfe.ts";
+import { ask, assistantMessage, chat, image, jpeg, type Json, meal, say, send, testAi } from "./_ki.ts";
+
+const SONNET_COST = 8_080;
+const OPUS_COST = 16_160;
+const ABORT_COST = 67_200;
+const RESERVED = 300_000;
+
+const text = (value: string): Block => ({ type: "text", text: value });
+
+const requests = async () =>
+  (await sql`select state, cost_microusd as cost from public.requests order by at`)
+    .map((row) => [row.state, row.cost]);
+
+/** Die Buchung läuft im Hintergrund, bei Fehlern vor dem Strom erst nach der Antwort. */
+async function booked(...rows: [state: string, cost: number][]): Promise<void> {
+  const want = JSON.stringify(rows);
+  await until(`Buchung ${want}`, async () => JSON.stringify(await requests()) === want, 6).catch(() => {});
+  assertEquals(await requests(), rows);
+  assertEquals(await spendTotal(), rows.reduce((sum, [, cost]) => sum + cost, 0));
+}
+
+const aborted = (anthropic: FakeAnthropic, call: number) =>
+  until("Aufruf bei Anthropic abgebrochen", () => Promise.resolve(anthropic.calls[call]!.aborted), 3);
+
+testAi("Gespräch: Aufruf wie vorgesehen, Strom unverändert, richtig gebucht", async (anthropic) => {
+  const { userId, token } = await newSession();
+  await sql`update public.accounts set anthropic_profile = 'uprof_eigenes' where user_id = ${userId}`;
+  const answer = await ask(token, chat());
+
+  assertEquals(anthropic.calls.length, 1);
+  assertEquals(anthropic.counts.length, 0, "kurze Fragen werden nicht gezählt");
+  const { body, headers } = anthropic.calls[0]!;
+  assertEquals(headers.get("anthropic-user-profile-id"), "uprof_eigenes");
+  assertEquals(Object.keys(body).sort(), [
+    "max_tokens",
+    "messages",
+    "model",
+    "output_config",
+    "stream",
+    "system",
+    "tools",
+  ]);
+  assertEquals([body.model, body.max_tokens, body.output_config], ["claude-sonnet-5-6", 6000, {
+    effort: "medium",
+  }]);
+  assertEquals(body.tools.length, 22);
+  assert(body.tools.every((tool: Json) => tool.eager_input_streaming === true));
+  assertEquals(body.system.map((block: Json) => block.cache_control), [undefined, { type: "ephemeral" }]);
+  assertEquals(body.messages, [{
+    role: "user",
+    content: [{ ...chat().messages[0].content[0], cache_control: { type: "ephemeral" } }],
+  }]);
+
+  assert(answer.text.startsWith(": start\n\n"));
+  assertEquals(answer.events.map(({ event }) => event), [
+    "message_start",
+    "ping",
+    "content_block_start",
+    "content_block_delta",
+    "content_block_delta",
+    "content_block_stop",
+    "message_delta",
+    "message_stop",
+    "lichtstand",
+  ]);
+  const [reset] = await sql`select intern.resets_at(intern.berlin_day(now())) as at`;
+  // 8 080 von 1 500 000, auf vier Stellen abgeschnitten.
+  assertEquals(answer.last, {
+    type: "done",
+    revision: "1.1",
+    quota: { used: 0.0053, resets_at: reset!.at },
+  });
+  await booked(["done", SONNET_COST]);
+});
+
+testAi("„Gründlich“ nimmt Opus und dessen Preise", async (anthropic) => {
+  const { token } = await newSession();
+  await ask(token, chat({ model: "thorough" }));
+  assertEquals(anthropic.calls[0]!.body.model, "claude-opus-5-6");
+  assertFalse(anthropic.calls[0]!.headers.has("anthropic-user-profile-id"), "ohne Profil geht es auch");
+  await booked(["done", OPUS_COST]);
+});
+
+testAi("Jeder Beispielstrom des Vertrags kommt so an, wie er dort steht", async (anthropic) => {
+  const folder = new URL("../../vertrag/1/beispiele/", import.meta.url);
+  const names = [...Deno.readDirSync(folder)].map(({ name }) => name).filter((name) => name.endsWith(".sse"));
+  assertEquals(names.length, 10);
+  // Ohne das, was erst unser Server dazugibt. Diese beiden enden, ohne dass Anthropic etwas dafür sendet.
+  for (const name of names.filter((name) => !/zeitlimit|abgerissen/.test(name))) {
+    const { token } = await newSession();
+    const example = await Deno.readTextFile(new URL(name, folder));
+    const raw = example.replace(/^: start\n\n/, "").replace(/event: lichtstand[^]*$/, "");
+    anthropic.replies = [{ raw }];
+    const answer = await ask(token, chat());
+    const same = (stream: string) =>
+      stream.trimEnd().replace(/"quota":{"used":[0-9.]+,"resets_at":"[0-9-]+T[0-9:]+Z"}/, "QUOTA")
+        .replace('"message":"Overloaded"', '"message":"overloaded_error"');
+    assertEquals(same(answer.text), same(example), name);
+  }
+});
+
+testAi("Fehler vor dem Strom: richtiger Code, nichts gebucht, kein fremder Text", async (anthropic) => {
+  const limit = "You have reached your specified";
+  const cases: [Reply, number, string][] = [
+    [{ status: 429, type: "rate_limit_error", message: "GEHEIM-1" }, 503, "overloaded"],
+    [{ status: 529, type: "overloaded_error", message: "GEHEIM-2" }, 503, "overloaded"],
+    [
+      {
+        status: 429,
+        type: "rate_limit_error",
+        message: "GEHEIM-3",
+        error_code: "enforced_spend_limit_reached",
+      },
+      503,
+      "budget_used",
+    ],
+    [
+      { status: 400, type: "invalid_request_error", message: `${limit} API usage limits. GEHEIM-4` },
+      503,
+      "budget_used",
+    ],
+    [
+      {
+        status: 400,
+        type: "invalid_request_error",
+        message: `${limit} workspace API usage limits. GEHEIM-5`,
+      },
+      503,
+      "budget_used",
+    ],
+    [{ status: 400, type: "invalid_request_error", message: "GEHEIM-6" }, 502, "unavailable"],
+    [{ status: 401, type: "authentication_error", message: "GEHEIM-7" }, 502, "unavailable"],
+    [{ status: 500, type: "api_error", message: "GEHEIM-8" }, 502, "unavailable"],
+    [{ status: 504, type: "GEHEIM-art", message: "GEHEIM-9" }, 502, "unavailable"],
+  ];
+  const sessions = await Promise.all(cases.map(() => newSession()));
+  for (const [index, [reply, status, code]] of cases.entries()) {
+    anthropic.replies = [reply];
+    const answer = await ask(sessions[index]!.token, chat());
+    assertEquals([answer.status, answer.last], [status, { type: "error", code }], JSON.stringify(reply));
+  }
+  assertEquals(anthropic.calls.length, cases.length, "nichts wird still wiederholt");
+  await booked(...cases.map((): [string, number] => ["done", 0]));
+});
+
+testAi("Besonderes Ende kommt im Strom an und wird normal gebucht", async (anthropic) => {
+  for (const stop of ["refusal", "max_tokens", "schema_enforcement_failed"]) {
+    const { token } = await newSession();
+    anthropic.replies = [{ content: [text("GEHEIM-antwort")], stop }];
+    const answer = await ask(token, chat());
+    const end = answer.events.find(({ event }) => event === "message_delta");
+    assertEquals([end!.data.delta.stop_reason, answer.last.type], [stop, "done"]);
+  }
+  assertEquals(anthropic.calls.length, 3, "im Gespräch wiederholt der Server nichts");
+  await booked(["done", SONNET_COST], ["done", SONNET_COST], ["done", SONNET_COST]);
+});
+
+testAi("Strom bricht mittendrin ab: Code am Ende, Höchstausgabe gebucht", async (anthropic) => {
+  const cases: [Reply, string][] = [
+    [{ content: [text("GEHEIM-halb")], then: "end" }, "unavailable"],
+    [{ content: [text("GEHEIM-halb")], then: "break" }, "unavailable"],
+    [{ content: [text("halb")], then: { error: "overloaded_error", message: "GEHEIM-voll" } }, "overloaded"],
+    [{ content: [text("halb")], then: { error: "api_error", message: "GEHEIM-voll" } }, "unavailable"],
+    [{ content: [text("halb")], then: { error: "GEHEIM-art", message: "GEHEIM-voll" } }, "unavailable"],
+  ];
+  const sessions = await Promise.all(cases.map(() => newSession()));
+  for (const [index, [reply, code]] of cases.entries()) {
+    anthropic.replies = [reply];
+    const answer = await ask(sessions[index]!.token, chat());
+    assertEquals([answer.status, answer.last], [200, { type: "error", code }]);
+    assertEquals(answer.events.at(-1)!.event, "lichtstand");
+    assertFalse(/GEHEIM-(voll|art)/.test(answer.text), "fremder Fehlertext");
+  }
+  await booked(...cases.map((): [string, number] => ["done", ABORT_COST]));
+});
+
+testAi("App legt auf: Aufruf endet, gemeldete Eingabe und Höchstausgabe gebucht", async (anthropic) => {
+  /** Legt auf, sobald `mark` ankam. */
+  const hangUpAfter = async (mark: string) => {
+    const { token } = await newSession();
+    const abort = new AbortController();
+    const response = await send(token, chat(), { signal: abort.signal });
+    const reader = response.body!.getReader();
+    let seen = "";
+    while (!seen.includes(mark)) seen += new TextDecoder().decode((await reader.read()).value);
+    abort.abort();
+    await reader.read().catch(() => {});
+  };
+  anthropic.replies = [{ content: [text("GEHEIM-lang")], then: "hang" }, "pings"];
+  await hangUpAfter("text_delta");
+  await aborted(anthropic, 0);
+  await booked(["done", ABORT_COST]);
+
+  // Vor `message_start` ist die Eingabe unbekannt: Die Reservierung bleibt, nie werden Nullen gebucht.
+  await hangUpAfter("ping");
+  await aborted(anthropic, 1);
+  await booked(["done", ABORT_COST], ["open", RESERVED]);
+});
+
+testAi("Zeitgrenze: im Strom als letztes Ereignis, vorher mit Status", async (anthropic) => {
+  const [late, never] = await Promise.all([newSession(), newSession()]);
+  anthropic.replies = [{ content: [text("GEHEIM-lang")], then: "hang" }];
+  const inStream = await ask(late.token, chat());
+  assertEquals([inStream.status, inStream.last], [200, { type: "error", code: "timeout" }]);
+  assertFalse(inStream.events.some(({ event }) => event === "error"));
+  await aborted(anthropic, 0);
+  await booked(["done", ABORT_COST]);
+
+  // Ohne jede Meldung ist unbekannt, was es gekostet hat: Die Reservierung bleibt.
+  anthropic.replies = ["silent"];
+  const before = await ask(never.token, chat());
+  assertEquals([before.status, before.last], [504, { type: "error", code: "timeout" }]);
+  await booked(["done", ABORT_COST], ["open", RESERVED]);
+});
+
+test("Anthropic nicht erreichbar: Reservierung bleibt stehen", async () => {
+  const { token } = await newSession();
+  const answer = await ask(token, chat());
+  assertEquals([answer.status, answer.last], [502, { type: "error", code: "unavailable" }]);
+  await booked(["open", RESERVED]);
+});
+
+testAi("Drei Werkzeugrunden gehen Byte für Byte durch", async (anthropic) => {
+  const { token } = await newSession();
+  // Zeichen, die beim Umwandeln gern verloren gehen.
+  const odd = 'GEHEIM-gedanke \u2028 "\\u00e4" ä 𝟙 👩‍👩‍👧 \u0000 \\n </script> 1.0';
+  const tool = (id: string, name: string, input: Json): Block => ({ type: "tool_use", id, name, input });
+  anthropic.replies = [
+    {
+      content: [
+        { type: "thinking", thinking: odd },
+        text("Ich sehe nach."),
+        tool("toolu_1", "get_sleep", { from: "2026-06-11", to: "2026-06-17" }),
+        tool("toolu_2", "get_recovery", { to: "2026-06-17", from: "2026-06-11" }),
+      ],
+      stop: "tool_use",
+    },
+    {
+      content: [
+        { type: "thinking", thinking: "" },
+        { type: "redacted_thinking", data: "R0VIRUlN+/==" },
+        tool("toolu_3", "log_drink", { ml: 250.5 }),
+      ],
+      stop: "tool_use",
+    },
+    {
+      content: [{ type: "thinking", thinking: odd + odd }, tool("toolu_4", "get_overview", {})],
+      stop: "tool_use",
+    },
+    { content: [text("Du hast gut geschlafen.")] },
+  ];
+  const messages = [say("GEHEIM-frage")];
+  let revision: string | undefined;
+  for (let round = 0; round < 4; round++) {
+    const answer = await ask(token, chat({ messages, ...(revision && { revision }) }));
+    assertEquals(answer.last.type, "done", `Runde ${round + 1}: ${JSON.stringify(answer.last)}`);
+    revision = answer.last.revision;
+    const message = assistantMessage(answer);
+    messages.push(message);
+    const results = message.content.filter((block: Json) => block.type === "tool_use").map((block: Json) => ({
+      type: "tool_result",
+      tool_use_id: block.id,
+      content: JSON.stringify({ note: "GEHEIM-ergebnis", score: 81 }),
+    }));
+    if (results.length > 0) messages.push({ role: "user", content: results });
+  }
+  assertEquals(anthropic.calls.length, 4);
+  // Was der Server sendet, ist genau der Text der App, bis auf die eine Marke für den Zwischenspeicher.
+  const sent = JSON.stringify(anthropic.calls[3]!.body.messages);
+  const mark = ',"cache_control":{"type":"ephemeral"}';
+  assertEquals(sent.split(mark).length, 2);
+  assertEquals(sent.replace(mark, ""), JSON.stringify(messages.slice(0, 7)));
+  assertEquals(await spendTotal(), 4 * SONNET_COST);
+
+  // Gegenstück: Ein veränderter Denkblock fällt bei Anthropic auf und wird nicht zu „unavailable“.
+  messages[1]!.content[0].thinking += "x";
+  const changed = await ask(token, chat({ messages: [...messages, say("Und jetzt?")], revision }));
+  assertEquals([changed.status, changed.last], [409, {
+    type: "error",
+    code: "revision_changed",
+    revision: "1.1",
+  }]);
+  await until("auch das ist mit 0 gebucht", async () => (await requests()).at(-1)![0] === "done");
+  assertEquals(await spendTotal(), 4 * SONNET_COST);
+});
+
+testAi("Unerlaubtes wird vor dem Aufruf abgelehnt", async (anthropic) => {
+  const { token } = await newSession();
+  const small = jpeg(800, 600);
+  const user = (...content: Json[]) => ({ messages: [{ role: "user", content }] });
+  const history = (block: Json) => ({
+    messages: [say("a"), { role: "assistant", content: [block] }, say("b")],
+  });
+  const invalid: Record<string, Json> = {
+    "eigener System-Text": chat({ system: "GEHEIM-system" }),
+    "System-Rolle": chat({ messages: [say("a"), { ...say("b"), role: "system" }, say("c")] }),
+    "Sampling": chat({ temperature: 1 }),
+    "eigene Werkzeuge": chat({ tools: [] }),
+    "fremdes Werkzeug": chat(history({ type: "tool_use", id: "t", name: "bash", input: {} })),
+    "Werkzeug nur für fremde KI": chat(
+      history({ type: "tool_use", id: "t", name: "get_changes", input: {} }),
+    ),
+    "eigene Marke": chat(user({ type: "text", text: "a", cache_control: { type: "ephemeral" } })),
+    "Dokument": chat(user({ type: "document", source: {} })),
+    "viertes Bild": chat(user(...Array(4).fill(image(small)))),
+    "Bild mit 1569 Pixeln": chat(user(image(jpeg(1569, 100)))),
+    "Bild mit 1,6 MB": chat(user(image(jpeg(800, 600, 1_600_000)))),
+    "Bild ist kein JPEG": chat(user(image(btoa("GEHEIM-kein-bild")))),
+    "Bild als Adresse": chat(user({ type: "image", source: { type: "url", url: "https://example.com/a" } })),
+    "Zyklus im Ergebnis": chat(
+      user({ type: "tool_result", tool_use_id: "t", content: '{"cycle":{"day":3}}' }),
+    ),
+    "unbekannte Art": chat({ kind: "research" }),
+    "unbekanntes Modell": chat({ model: "claude-opus-5-6" }),
+    "unbekannter Ton": chat({ persona: "toString" }),
+    "Fassung der Zukunft": chat({ contract: 2 }),
+    "Mahlzeit als Gespräch": { ...meal(), messages: chat(history({ type: "text", text: "a" })).messages },
+    "Mahlzeit mit zwei Fotos": meal([image(small), image(small)]),
+  };
+  for (const [name, body] of Object.entries(invalid)) {
+    const { status, last } = await ask(token, body);
+    assertEquals([status, last], [400, { type: "error", code: "invalid_request" }], name);
+  }
+  const long: Record<string, Json> = {
+    "7 MB": chat({ messages: [say("a".repeat(7_000_000))] }),
+    "161 Nachrichten": chat({ messages: Array(161).fill(say("a")) }),
+  };
+  for (const [name, body] of Object.entries(long)) {
+    const { status, last } = await ask(token, body);
+    assertEquals([status, last], [413, { type: "error", code: "conversation_too_long" }], name);
+  }
+  assertEquals(anthropic.received.length, 0);
+  assertEquals(await requests(), []);
+  // Gegenstück: genau an der Grenze geht es.
+  const answer = await ask(
+    token,
+    chat(user(image(jpeg(1568, 1568, 1_500_000)), image(small), image(small), text("a"))),
+  );
+  assertEquals(answer.last.type, "done");
+});
+
+testAi("Zu viele Token werden gezählt und vor dem Aufruf abgelehnt", async (anthropic) => {
+  const { token } = await newSession();
+  const cases: Record<string, Json> = {
+    "100 000 Token aus Zahlen": chat({ messages: [say("8391 2047 ".repeat(25_000))] }),
+    "110 000 Token aus 55 000 seltenen Zeichen": chat({ messages: [say("ꙮ".repeat(55_000))] }),
+    "Mahlzeit mit 9 000 Token": meal(say("Reis 25 g ".repeat(3_000)).content),
+  };
+  for (const [index, [name, body]] of Object.entries(cases).entries()) {
+    const { status, last } = await ask(token, body);
+    assertEquals([status, last], [413, { type: "error", code: "conversation_too_long" }], name);
+    assertEquals(anthropic.counts.length, index + 1, name);
+    await booked(...Array(index + 1).fill(["done", 0]));
+  }
+  assertEquals(anthropic.calls.length, 0);
+
+  // Gegenstück: lang, aber erlaubt.
+  assertEquals((await ask(token, chat({ messages: [say("Schlaf ".repeat(10_000))] }))).last.type, "done");
+  assertEquals([anthropic.counts.length, anthropic.calls.length], [4, 1]);
+});
+
+testAi("Ein altes Bild im Verlauf zählt nicht noch einmal", async () => {
+  const { userId, token } = await newSession();
+  const photos = async () => {
+    const [row] = await sql`select sum(images)::int as n from public.requests where user_id = ${userId}`;
+    return row!.n;
+  };
+  const first = { role: "user", content: [image(jpeg(800, 600)), text("GEHEIM-foto")] };
+  const answer = await ask(token, chat({ messages: [first] }));
+  assertEquals(await photos(), 1);
+  const messages = [first, assistantMessage(answer), say("Und ohne Brot?")];
+  assertEquals((await ask(token, chat({ messages }))).last.type, "done");
+  assertEquals(await photos(), 1);
+});
+
+testAi("Fassung: alt, neu, unlesbar", async (anthropic) => {
+  const { token } = await newSession();
+  const code = async (change: Json) => {
+    const { status, last } = await ask(token, chat(change));
+    return [status, last];
+  };
+  const changed = { type: "error", code: "revision_changed", revision: "1.1" };
+  assertEquals(await code({ revision: "1.0" }), [409, changed]);
+  assertEquals(await code({ revision: "2.1" }), [409, changed]);
+  assertEquals(await code({ contract: 0 }), [409, { type: "error", code: "app_outdated" }]);
+  assertEquals(await code({ revision: "GEHEIM-1" }), [400, { type: "error", code: "invalid_request" }]);
+  assertEquals(anthropic.received.length, 0);
+  assertEquals((await ask(token, chat({ revision: "1.1" }))).last.type, "done");
+});
+
+testAi("Mahlzeit: Schema, kein Werkzeug, Antwort in einem Stück", async (anthropic) => {
+  const { token } = await newSession();
+  const estimate = await Deno.readTextFile(
+    new URL("../../vertrag/1/beispiele/mahlzeit-antwort.json", import.meta.url),
+  );
+  anthropic.replies = [{ content: [text(estimate)] }];
+  const answer = await ask(token, meal([image(jpeg(1200, 900)), text("Schätze die Mahlzeit auf dem Foto.")]));
+  const { body } = anthropic.calls[0]!;
+  assertEquals([body.model, body.max_tokens, body.output_config.effort, body.tools], [
+    "claude-sonnet-5-6",
+    4000,
+    "low",
+    undefined,
+  ]);
+  const schema = JSON.parse(
+    await Deno.readTextFile(new URL("../../vertrag/1/mahlzeit.json", import.meta.url)),
+  );
+  assertEquals(body.output_config.format, { type: "json_schema", schema });
+  assertEquals(assistantMessage(answer).content[0].text, estimate);
+  assertEquals(answer.last.type, "done");
+  await booked(["done", SONNET_COST]);
+});
+
+testAi("Mahlzeit passt nicht zum Schema: einmal still wiederholt, beide gebucht", async (anthropic) => {
+  const bad: Reply = { content: [text("GEHEIM-verworfen")], stop: "schema_enforcement_failed" };
+  const [once, twice, cut] = await Promise.all([newSession(), newSession(), newSession()]);
+  anthropic.replies = [bad];
+  const good = await ask(once.token, meal());
+  assertEquals([good.last.type, assistantMessage(good).content[0].text], ["done", "Gut."]);
+  assertFalse(good.text.includes("GEHEIM-verworfen"));
+  assertEquals(good.events.filter(({ event }) => event === "message_start").length, 1);
+  await booked(["done", 2 * SONNET_COST]);
+
+  anthropic.replies = [bad, bad];
+  const failed = await ask(twice.token, meal());
+  assertEquals(failed.events.map(({ data }) => data), [{ type: "error", code: "unavailable" }]);
+  assertEquals(anthropic.calls.length, 4);
+  await booked(["done", 2 * SONNET_COST], ["done", 2 * SONNET_COST]);
+
+  // Bricht der zweite ab, zählt der erste ganz und der zweite mit Höchstausgabe: 8 080 + 7 200 + 4 000 × 10.
+  anthropic.replies = [bad, { content: [text("halb")], then: "end" }];
+  assertEquals((await ask(cut.token, meal())).last, { type: "error", code: "unavailable" });
+  await booked(["done", 2 * SONNET_COST], ["done", 2 * SONNET_COST], ["done", 55_280]);
+});
+
+testAi("Zwei Konten gleichzeitig, Platz für eine Reservierung: genau ein Aufruf", async (anthropic) => {
+  const sessions = await Promise.all([newSession(), newSession()]);
+  await setSwitch("daily_cap_microusd", String(RESERVED + 1));
+  // Hängende Antworten: Die Reservierung des einen steht noch, wenn der andere fragt.
+  anthropic.replies = [{ content: [text("a")], then: "hang" }, { content: [text("a")], then: "hang" }];
+  const answers = await Promise.all(sessions.map(({ token }) => ask(token, chat())));
+  assertEquals(answers.map(({ last }) => last.code).sort(), ["budget_used", "timeout"]);
+  assertEquals(anthropic.calls.length, 1);
+  await booked(["done", ABORT_COST]);
+});
+
+testAi("Kontingent, Schalter und Sperre lehnen vor dem Aufruf ab", async (anthropic) => {
+  const { userId, token } = await newSession();
+  await setSwitch("ai", "off");
+  assertEquals((await ask(token, chat())).last, { type: "error", code: "ai_off" });
+  await setSwitch("ai", "on");
+  await sql`update public.accounts set blocked = true where user_id = ${userId}`;
+  assertEquals((await ask(token, chat())).last, { type: "error", code: "blocked" });
+  await sql`update public.accounts set blocked = false where user_id = ${userId}`;
+  await sql`insert into public.requests (user_id, at, kind, model, state, day, cost_microusd)
+    values (${userId}, now(), 'chat', 'claude-sonnet-5-6', 'done', intern.berlin_day(now()), 1500000)`;
+  const { status, last } = await ask(token, chat());
+  assertEquals([status, last.code, typeof last.resets_at], [429, "quota_used", "string"]);
+  assertEquals(anthropic.received.length, 0);
+});
+
+testAi("Konto während der Antwort gelöscht: Antwort und Buchung kommen zu Ende", async (anthropic) => {
+  const { userId, token } = await newSession();
+  anthropic.replies = [{ content: [text("a")], then: "hang" }];
+  const asking = ask(token, chat());
+  await until("Aufruf läuft", () => Promise.resolve(anthropic.calls.length === 1));
+  await sql`delete from auth.users where id = ${userId}`;
+  assertEquals((await asking).last, { type: "error", code: "timeout" });
+  await booked(["done", ABORT_COST]);
+});
+
+testAi("Nur POST /ai mit Token der App", async (anthropic) => {
+  const { token } = await newSession();
+  for (
+    const [response, status] of [
+      [await send("abc", chat()), 401],
+      [await send(token, chat(), { method: "PUT" }), 405],
+      [await send(token, undefined, { body: "GEHEIM-kein-json" }), 400],
+    ] as const
+  ) {
+    await response.body?.cancel();
+    assertEquals(response.status, status);
+  }
+  assertEquals(anthropic.received.length, 0);
+});

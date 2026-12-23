@@ -44,7 +44,8 @@ export async function beginRequest(
     }),
   );
   if (result.ok) return result.id;
-  throw new ApiError(isErrorCode(result.code) ? result.code : "internal", result.resets_at);
+  const details = result.resets_at ? { resets_at: result.resets_at } : {};
+  throw new ApiError(isErrorCode(result.code) ? result.code : "internal", details);
 }
 
 /**

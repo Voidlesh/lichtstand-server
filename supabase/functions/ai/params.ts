@@ -1,0 +1,48 @@
+// Baut den Aufruf bei Anthropic. Kein `thinking`, keine Sampling-Werte, kein erzwungenes Werkzeug: alles davon ergibt 400.
+import type Anthropic from "@anthropic-ai/sdk";
+import { assistantTools } from "../_shared/catalog.ts";
+import { chatSystem, mealSystem } from "./prompts.ts";
+import type { Question } from "./question.ts";
+
+export type CallParams = Omit<Anthropic.MessageCreateParamsNonStreaming, "stream">;
+
+/**
+ * `maxInput` in Token. Unterhalb von `countFromBytes` ist die Grenze sicher eingehalten: Kein Token ist kürzer
+ * als ein Byte, dazu kommen höchstens rund 17 000 Token für Regeln, Werkzeuge und Fotos (Mahlzeit: 4 000).
+ */
+export const LIMITS = {
+  chat: { countFromBytes: 60_000, maxInput: 80_000 },
+  meal: { countFromBytes: 4_000, maxInput: 8_000 },
+} as const;
+
+export function callParams(question: Question, profile: string | null): CallParams {
+  const { model, contract } = question;
+  const attribution = profile ? { user_profile_id: profile } : {};
+  if (question.kind === "meal") {
+    return {
+      model,
+      max_tokens: 4_000,
+      system: mealSystem(),
+      messages: question.messages,
+      output_config: { effort: "low", format: { type: "json_schema", schema: contract.mahlzeit } },
+      ...attribution,
+    };
+  }
+  return {
+    model,
+    max_tokens: 6_000,
+    tools: assistantTools(contract),
+    system: chatSystem(question.persona),
+    messages: cachedToTheEnd(question.messages),
+    output_config: { effort: "medium" },
+    ...attribution,
+  };
+}
+
+/** Marke am letzten Block, damit die nächste Runde das Gespräch bis hier aus dem Zwischenspeicher liest. */
+function cachedToTheEnd(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+  const last = messages.at(-1)!;
+  const blocks = last.content as Anthropic.TextBlockParam[];
+  const marked = { ...blocks.at(-1)!, cache_control: { type: "ephemeral" as const } };
+  return [...messages.slice(0, -1), { ...last, content: [...blocks.slice(0, -1), marked] }];
+}

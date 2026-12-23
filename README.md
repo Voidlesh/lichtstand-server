@@ -8,9 +8,35 @@ Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die
 - **`GET /functions/v1/account`:** Umfang, Verbrauch der Woche, nächster Neustart, übrige Fotos.
 - **`DELETE /functions/v1/account`:** Löscht das Konto. In unseren Tabellen bleiben nur die Kostenzeilen, ohne Bezug zur Person, höchstens 90 Tage. Supabase Auth notiert die Löschung mit der vollen Kennung des Kontos, in `auth.audit_log_entries` (der Nachtlauf löscht das nach 7 Tagen, Handprüfung 5 schaltet es ab) und im eigenen Protokoll, so lange Supabase es aufbewahrt.
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
-- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage und Einträge im Auth-Protokoll älter als 7 Tage löschen.
+- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage und Einträge im Auth-Protokoll älter als 7 Tage löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
+- **`POST /functions/v1/ai`:** Gespräch (`chat`) und Essensschätzung (`meal`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
+- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto.
+
+Was eine Anfrage an die KI kostet:
+
+| Ende | Gebucht |
+|---|---|
+| fertig, abgelehnt (`refusal`) oder zu lang (`max_tokens`) | die gemeldeten Zahlen |
+| Fehler von Anthropic, bevor das Modell lief | 0 |
+| App legt auf, Zeitgrenze (130 s) oder Abriss mitten in der Antwort | gemeldete Eingabe und Höchstlänge der Ausgabe |
+| keine Meldung von Anthropic | die Reservierung bleibt stehen |
+
+Dass die App aufgelegt hat, merkt der Server erst beim nächsten Ereignis. Anthropic schickt auch beim Nachdenken laufend `ping`.
 
 Fehler sehen überall so aus: `{"type":"error","code":"quota_used","resets_at":"…"}`. Alle Codes stehen in [http.ts](supabase/functions/_shared/http.ts). Ein abgelaufenes Token ergibt 401 wie ein falsches: Die App erneuert dann zuerst ihr Token und verwirft ihr Konto nie allein wegen 401.
+
+Jeder Strom, der nicht abreißt, endet mit `event: lichtstand`: `done` mit Fassung und Kontingent oder derselbe Fehler wie oben.
+
+## Vertrag mit der App
+
+Werkzeuge, Schema der Mahlzeit und Beispiele kommen aus `Vertrag/` im [App-Repo](https://github.com/voidorga/lichtstand-app) und werden hier nie von Hand geändert:
+
+```bash
+deno task vertrag <Commit>      # holt die Kopie nach vertrag/<Nummer>/, behält die letzten drei Nummern
+deno task vertrag --pruefen     # läuft in der CI: Kopie gleich wie im Commit und wie auf main der App
+```
+
+Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln („1.1“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
 
 ## Testen
 
@@ -21,12 +47,14 @@ deno task pruefen && deno task unit      # ohne Docker
 scripts/lokal.sh --wegwerf               # startet den Stapel, ändert config.toml: eigene Kopie des Repos nehmen
 deno task integration
 deno task gegenprobe                     # nimmt je einen Schutz heraus, der Test muss rot werden
-scripts/protokolle.sh                    # keine Codes, Token oder Schlüssel in den Protokollen
+scripts/protokolle.sh                    # keine Codes, Token, Schlüssel oder Inhalte in den Protokollen
 ```
 
-`tests/functions/buchung` bucht wie später der Assistent, ruft aber keine KI. `lokal.sh` kopiert sie dazu, veröffentlicht wird sie nie.
+Kein Test ruft die echte KI auf. Anthropic spielt [tests/nachgestellt/anthropic.ts](tests/nachgestellt/anthropic.ts): Es lehnt ab wie das Original (auch veränderte Denkblöcke) und liefert vorgegebene Ströme und Fehler. Fragen, Antworten und Fehlertexte tragen die Marke `GEHEIM-`, nach der `protokolle.sh` sucht. `tests/functions/buchung` bucht wie der Assistent, ruft aber keine KI. `lokal.sh` kopiert sie dazu, veröffentlicht wird sie nie.
 
 ## Betreiben
+
+Secrets der Functions: `ANTHROPIC_API_KEY`. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: Gepackt messen `ai` und `account` rund 35 MB, komprimiert rund 3 MB, und ohne `--use-docker` gilt die kleinere Grenze von 5 MB.
 
 Mit `SUPABASE_URL` und `SUPABASE_SECRET_KEY` in der Umgebung:
 
@@ -47,12 +75,16 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 5. „Write audit logs to the database“ ist aus ([Anleitung](https://supabase.com/docs/guides/auth/audit-logs)). Danach bringt eine Anmeldung keine neue Zeile in `auth.audit_log_entries`.
 6. Realtime: öffentlicher Zugriff aus (wird nicht benutzt). Storage: kein Bucket.
 7. `GET /account` mit einem echten App-Token ergibt 200. Damit stimmt auch der Aussteller (`iss`).
-8. Ab S2: App mitten in einer Antwort schließen, die Zeile in `requests` steht danach auf `done`. Lokal läuft der Worker auch ohne `waitUntil` weiter, die CI beweist das also nicht.
+8. App mitten in einer Antwort schließen, die Zeile in `requests` steht danach auf `done`. Lokal läuft der Worker auch ohne `waitUntil` weiter, die CI beweist das also nicht.
 9. `select * from cron.job` zeigt `nachtlauf`, am Tag danach steht in `cron.job_run_details` ein Erfolg.
 10. Preise in `intern.prices` und `intern.long_prices` gegen die [Preisliste](https://platform.claude.com/docs/en/about-claude/pricing) lesen.
+
+11. Beide Functions lassen sich veröffentlichen (Grenze 20 MB, siehe Betreiben), und `ai` findet `chat.md`: Eine Frage wird beantwortet.
+12. In der Claude Console ist eine eigene Monatsgrenze gesetzt. Ihr Fehler hat keinen Code, der Server erkennt ihn am Text der Anleitung ([anthropic.ts](supabase/functions/_shared/anthropic.ts)).
+13. Mit echtem Schlüssel, nur mit Levis OK und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
 
 Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.
 
 ## Was noch fehlt
 
-Assistent und Essensfoto (S2), Abgleich und lesender Zugang für die eigene KI samt Freigabeseite (S3), Ändern über die eigene KI (S4), danach Verlauf, Check-ins, Kalender und Recherche (S5 bis S8). `GET /account` meldet `sync` und `mcp_…` schon als an, die Functions dazu kommen mit S3. Veröffentlichen per GitHub Action aus `main` kommt mit dem echten Projekt.
+Abgleich und lesender Zugang für die eigene KI samt Freigabeseite (S3), Ändern über die eigene KI (S4), danach Verlauf, Check-ins, Kalender und Recherche (S5 bis S8). `GET /account` meldet `sync` und `mcp_…` schon als an, die Functions dazu kommen mit S3. Veröffentlichen per GitHub Action aus `main` kommt mit dem echten Projekt.

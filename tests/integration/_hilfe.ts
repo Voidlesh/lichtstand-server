@@ -54,7 +54,7 @@ export async function setSwitch(key: string, value: string): Promise<void> {
 }
 
 /** Für scripts/protokolle.sh: Nichts davon darf in einem Protokoll stehen. */
-async function noteSecrets(...values: string[]): Promise<void> {
+export async function noteSecrets(...values: string[]): Promise<void> {
   await Deno.writeTextFile(".geheim.lokal", values.map((value) => `${value}\n`).join(""), { append: true });
 }
 
