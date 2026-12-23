@@ -9,6 +9,8 @@ export interface Contract {
     actions: { id: string; summary: string; channels: string[]; schema: Record<string, unknown> }[];
   };
   mahlzeit: Record<string, unknown>;
+  bereiche: { areas: Record<string, Record<string, unknown>> };
+  uebungen: { id: string; equipment: string }[];
 }
 
 /** Kennt der Server nur neuere Fassungen, muss die App aktualisiert werden. */

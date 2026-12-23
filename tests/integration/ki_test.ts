@@ -5,7 +5,7 @@
 // Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
 import { assert, assertEquals, assertFalse } from "@std/assert";
 import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";
-import { newSession, setSwitch, spendTotal, sql, test, until } from "./_hilfe.ts";
+import { callFunction, newSession, setSwitch, spendTotal, sql, test, until } from "./_hilfe.ts";
 import { ask, assistantMessage, chat, image, jpeg, type Json, meal, say, send, testAi } from "./_ki.ts";
 
 const SONNET_COST = 8_080;
@@ -27,12 +27,16 @@ async function booked(...rows: [state: string, cost: number][]): Promise<void> {
   assertEquals(await spendTotal(), rows.reduce((sum, [, cost]) => sum + cost, 0));
 }
 
+const setProfile = (userId: string, id: string) =>
+  sql`update public.accounts set anthropic_profile = ${id} where user_id = ${userId}`;
+
 const aborted = (anthropic: FakeAnthropic, call: number) =>
-  until("Aufruf bei Anthropic abgebrochen", () => Promise.resolve(anthropic.calls[call]!.aborted), 3);
+  until("Aufruf bei Anthropic abgebrochen", () => Promise.resolve(anthropic.calls[call]!.aborted), 6);
 
 testAi("Gespräch: Aufruf wie vorgesehen, Strom unverändert, richtig gebucht", async (anthropic) => {
   const { userId, token } = await newSession();
-  await sql`update public.accounts set anthropic_profile = 'uprof_eigenes' where user_id = ${userId}`;
+  anthropic.profiles.add("uprof_eigenes");
+  await setProfile(userId, "uprof_eigenes");
   const answer = await ask(token, chat());
 
   assertEquals(anthropic.calls.length, 1);
@@ -138,8 +142,8 @@ testAi("Fehler vor dem Strom: richtiger Code, nichts gebucht, kein fremder Text"
     ],
     [{ status: 400, type: "invalid_request_error", message: "GEHEIM-6" }, 502, "unavailable"],
     [{ status: 401, type: "authentication_error", message: "GEHEIM-7" }, 502, "unavailable"],
-    [{ status: 500, type: "api_error", message: "GEHEIM-8" }, 502, "unavailable"],
-    [{ status: 504, type: "GEHEIM-art", message: "GEHEIM-9" }, 502, "unavailable"],
+    [{ status: 402, type: "billing_error", message: "GEHEIM-8" }, 503, "budget_used"],
+    [{ status: 404, type: "GEHEIM-art", message: "GEHEIM-9" }, 502, "unavailable"],
   ];
   const sessions = await Promise.all(cases.map(() => newSession()));
   for (const [index, [reply, status, code]] of cases.entries()) {
@@ -149,6 +153,81 @@ testAi("Fehler vor dem Strom: richtiger Code, nichts gebucht, kein fremder Text"
   }
   assertEquals(anthropic.calls.length, cases.length, "nichts wird still wiederholt");
   await booked(...cases.map((): [string, number] => ["done", 0]));
+});
+
+testAi("500 und 504: Kosten unbekannt, die Reservierung bleibt", async (anthropic) => {
+  const sessions = await Promise.all([newSession(), newSession()]);
+  anthropic.replies = [
+    { status: 500, type: "api_error", message: "GEHEIM-500" },
+    { status: 504, type: "timeout_error", message: "GEHEIM-504" },
+  ];
+  for (const { token } of sessions) {
+    const { status, last } = await ask(token, chat());
+    assertEquals([status, last], [502, { type: "error", code: "unavailable" }]);
+  }
+  await booked(["open", RESERVED], ["open", RESERVED]);
+});
+
+testAi("Unbekanntes Profil: ohne weiter und neu anlegen, ein bekanntes bleibt", async (anthropic) => {
+  const [moved, known] = await Promise.all([newSession(), newSession()]);
+  const profile = async (userId: string) =>
+    (await sql`select anthropic_profile as id from public.accounts where user_id = ${userId}`)[0]!.id;
+  await setProfile(moved.userId, "uprof_andere_organisation");
+  assertEquals((await ask(moved.token, chat())).last.type, "done");
+  assertEquals(anthropic.calls.map(({ headers }) => headers.get("anthropic-user-profile-id")), [
+    "uprof_andere_organisation",
+    null,
+  ]);
+  assertEquals(await profile(moved.userId), null);
+  await booked(["done", SONNET_COST]);
+  // Auch wenn es schon beim Zählen auffällt.
+  await setProfile(moved.userId, "uprof_andere_organisation");
+  assertEquals(
+    (await ask(moved.token, chat({ messages: [say("Schlaf ".repeat(10_000))] }))).last.type,
+    "done",
+  );
+  assertEquals([anthropic.counts.length, anthropic.calls.length], [2, 3]);
+  await (await callFunction("account", moved.token)).body?.cancel();
+  await until("neues Profil", async () => await profile(moved.userId) === "uprof_nachgestellt1");
+
+  // Gibt es das Profil noch, ist es vielleicht gesperrt: Dann nie ohne Kennung wiederholen.
+  anthropic.profiles.add("uprof_bekannt");
+  await setProfile(known.userId, "uprof_bekannt");
+  anthropic.replies = [{ status: 400, type: "invalid_request_error", message: "GEHEIM-gesperrt" }];
+  assertEquals((await ask(known.token, chat())).last.code, "unavailable");
+  assertEquals([anthropic.calls.length, await profile(known.userId)], [4, "uprof_bekannt"]);
+});
+
+testAi("Zählen scheitert oder hängt: kein Aufruf, gebucht 0", async (anthropic) => {
+  const { token } = await newSession();
+  const long = chat({ messages: [say("Schlaf ".repeat(10_000))] });
+  anthropic.countReply = { status: 500, type: "api_error" };
+  const failed = await ask(token, long);
+  assertEquals([failed.status, failed.last.code], [502, "unavailable"]);
+  anthropic.countReply = "silent";
+  const late = await ask(token, long);
+  assertEquals([late.status, late.last.code], [504, "timeout"]);
+  assertEquals(anthropic.calls.length, 0);
+  await booked(["done", 0], ["done", 0]);
+});
+
+testAi("Abriss nach den Endzahlen: Fehler, aber genau gebucht", async (anthropic) => {
+  const { token } = await newSession();
+  anthropic.replies = [{ content: [text("GEHEIM-fast")], withoutStop: true }];
+  assertEquals((await ask(token, chat())).last, { type: "error", code: "unavailable" });
+  await booked(["done", SONNET_COST]);
+});
+
+testAi("Mahlzeit abgelehnt oder zu lang: kommt durch, ohne Wiederholung", async (anthropic) => {
+  for (const stop of ["refusal", "max_tokens"]) {
+    const { token } = await newSession();
+    anthropic.replies = [{ content: [text("GEHEIM-teil")], stop }];
+    const answer = await ask(token, meal());
+    const end = answer.events.find(({ event }) => event === "message_delta");
+    assertEquals([end!.data.delta.stop_reason, answer.last.type], [stop, "done"]);
+  }
+  assertEquals(anthropic.calls.length, 2);
+  await booked(["done", SONNET_COST], ["done", SONNET_COST]);
 });
 
 testAi("Besonderes Ende kommt im Strom an und wird normal gebucht", async (anthropic) => {
@@ -194,15 +273,21 @@ testAi("App legt auf: Aufruf endet, gemeldete Eingabe und Höchstausgabe gebucht
     abort.abort();
     await reader.read().catch(() => {});
   };
-  anthropic.replies = [{ content: [text("GEHEIM-lang")], then: "hang" }, "pings"];
+  anthropic.replies = [{ content: [text("GEHEIM-lang")], then: "hang" }];
   await hangUpAfter("text_delta");
   await aborted(anthropic, 0);
   await booked(["done", ABORT_COST]);
 
-  // Vor `message_start` ist die Eingabe unbekannt: Die Reservierung bleibt, nie werden Nullen gebucht.
+  // Vor `message_start`: Der Server wartet kurz auf die Eingabe und bucht mit ihr.
+  anthropic.replies = [{ content: [text("GEHEIM-lang")], then: "hang", startAfter: 1_000 }, "pings"];
   await hangUpAfter("ping");
   await aborted(anthropic, 1);
-  await booked(["done", ABORT_COST], ["open", RESERVED]);
+  await booked(["done", ABORT_COST], ["done", ABORT_COST]);
+
+  // Kommt nichts, bleibt die Reservierung, nie werden Nullen gebucht.
+  await hangUpAfter("ping");
+  await aborted(anthropic, 2);
+  await booked(["done", ABORT_COST], ["done", ABORT_COST], ["open", RESERVED]);
 });
 
 testAi("Zeitgrenze: im Strom als letztes Ereignis, vorher mit Status", async (anthropic) => {
@@ -318,6 +403,16 @@ testAi("Unerlaubtes wird vor dem Aufruf abgelehnt", async (anthropic) => {
     "Zyklus im Ergebnis": chat(
       user({ type: "tool_result", tool_use_id: "t", content: '{"cycle":{"day":3}}' }),
     ),
+    "Zyklustag im Ergebnis": chat(
+      user({ type: "tool_result", tool_use_id: "t", content: '{"cycle_day":3}' }),
+    ),
+    "Krankheit im Ergebnis": chat(
+      user({ type: "tool_result", tool_use_id: "t", content: '{"entries":[{"tag_id":"illness"}]}' }),
+    ),
+    "Blutzucker in der Übersicht": chat(
+      user(text('Übersicht: {"areas":{"glucose":{}}}'), text("Wie geht es mir?")),
+    ),
+    "Werkzeugergebnis in der Mahlzeit": meal([{ type: "tool_result", tool_use_id: "t", content: "{}" }]),
     "unbekannte Art": chat({ kind: "research" }),
     "unbekanntes Modell": chat({ model: "claude-opus-5-6" }),
     "unbekannter Ton": chat({ persona: "toString" }),

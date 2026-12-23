@@ -10,18 +10,21 @@ Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
 - **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage und Einträge im Auth-Protokoll älter als 7 Tage löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
 - **`POST /functions/v1/ai`:** Gespräch (`chat`) und Essensschätzung (`meal`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
-- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto.
+- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), löscht der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen.
 
 Was eine Anfrage an die KI kostet:
 
 | Ende | Gebucht |
 |---|---|
 | fertig, abgelehnt (`refusal`) oder zu lang (`max_tokens`) | die gemeldeten Zahlen |
-| Fehler von Anthropic, bevor das Modell lief | 0 |
+| Ablehnung von Anthropic vor dem Strom (4xx, 529) | 0 |
+| 500 oder 504 vor dem Strom | die Reservierung bleibt stehen, ob Anthropic berechnet, ist unbekannt |
 | App legt auf, Zeitgrenze (130 s) oder Abriss mitten in der Antwort | gemeldete Eingabe und Höchstlänge der Ausgabe |
 | keine Meldung von Anthropic | die Reservierung bleibt stehen |
 
-Dass die App aufgelegt hat, merkt der Server erst beim nächsten Ereignis. Anthropic schickt auch beim Nachdenken laufend `ping`.
+Dass die App aufgelegt hat, merkt der Server erst beim nächsten Ereignis. Anthropic schickt auch beim Nachdenken laufend `ping`. Fehlen dann noch die ersten Zahlen, wartet er höchstens 5 s darauf und bricht erst danach ab.
+
+Fotos je Tag zählen nach der letzten Antwort im Verlauf. Wer die App umbaut, kann eine Antwort dahinter erfinden und so mehr Fotos schicken: Ob eine Antwort echt ist, weiß nur Anthropic. Bezahlt werden auch diese Fotos aus dem Wochenkontingent.
 
 Fehler sehen überall so aus: `{"type":"error","code":"quota_used","resets_at":"…"}`. Alle Codes stehen in [http.ts](supabase/functions/_shared/http.ts). Ein abgelaufenes Token ergibt 401 wie ein falsches: Die App erneuert dann zuerst ihr Token und verwirft ihr Konto nie allein wegen 401.
 
@@ -54,7 +57,7 @@ Kein Test ruft die echte KI auf. Anthropic spielt [tests/nachgestellt/anthropic.
 
 ## Betreiben
 
-Secrets der Functions: `ANTHROPIC_API_KEY`. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: Gepackt messen `ai` und `account` rund 35 MB, komprimiert rund 3 MB, und ohne `--use-docker` gilt die kleinere Grenze von 5 MB.
+Secrets der Functions: `ANTHROPIC_API_KEY`. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
 
 Mit `SUPABASE_URL` und `SUPABASE_SECRET_KEY` in der Umgebung:
 
@@ -79,9 +82,10 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 9. `select * from cron.job` zeigt `nachtlauf`, am Tag danach steht in `cron.job_run_details` ein Erfolg.
 10. Preise in `intern.prices` und `intern.long_prices` gegen die [Preisliste](https://platform.claude.com/docs/en/about-claude/pricing) lesen.
 
-11. Beide Functions lassen sich veröffentlichen (Grenze 20 MB, siehe Betreiben), und `ai` findet `chat.md`: Eine Frage wird beantwortet.
+11. Beide Functions lassen sich veröffentlichen, und `ai` findet `chat.md`: Eine Frage wird beantwortet.
 12. In der Claude Console ist eine eigene Monatsgrenze gesetzt. Ihr Fehler hat keinen Code, der Server erkennt ihn am Text der Anleitung ([anthropic.ts](supabase/functions/_shared/anthropic.ts)).
-13. Mit echtem Schlüssel, nur mit Levis OK und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
+13. Nach dem ersten `GET /account` steht in `accounts.anthropic_profile` eine Kennung. Laut [Anleitung](https://platform.claude.com/docs/en/manage-claude/user-profiles/attribute-requests) braucht das Anlegen einen Zugang über Workload Identity Federation oder OAuth mit `workspace:developer`. Mit einem gewöhnlichen API-Schlüssel bleibt das Feld vielleicht leer: Der Assistent geht dann trotzdem, aber eine Sperre träfe alle Konten.
+14. Mit echtem Schlüssel, nur mit Levis OK und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
 
 Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.
 

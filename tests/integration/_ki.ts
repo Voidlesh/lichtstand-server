@@ -1,6 +1,7 @@
 // Gemeinsames für die Tests der Function `ai`: Anfragen bauen, Ströme lesen.
 import { FakeAnthropic } from "../nachgestellt/anthropic.ts";
 import { callFunction, test } from "./_hilfe.ts";
+export { jpeg } from "../jpeg.ts";
 
 /** Wie `test`, dazu ein frisches nachgestelltes Anthropic. */
 export function testAi(name: string, fn: (anthropic: FakeAnthropic) => Promise<void>): void {
@@ -37,17 +38,6 @@ export const meal = (content: Json[] = say("Schätze diese Mahlzeit: GEHEIM-brot
   contract: 1,
   messages: [{ role: "user", content }],
 });
-
-/** Kleinstes JPEG mit den gewünschten Maßen, aufgefüllt auf `bytes`. Nur der Kopf zählt. */
-export function jpeg(width: number, height: number, bytes = 200): string {
-  const head = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8];
-  head.push(height >> 8, height & 255, width >> 8, width & 255, 1, 1, 0x11, 0);
-  const data = new Uint8Array(bytes);
-  data.set(head);
-  let raw = "";
-  for (let at = 0; at < data.length; at += 8192) raw += String.fromCharCode(...data.subarray(at, at + 8192));
-  return btoa(raw);
-}
 
 export const send = (token: string, body: unknown, init: RequestInit = {}): Promise<Response> =>
   callFunction("ai", token, { method: "POST", body: JSON.stringify(body), ...init });

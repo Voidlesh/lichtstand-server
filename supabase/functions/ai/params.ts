@@ -8,7 +8,7 @@ export type CallParams = Omit<Anthropic.MessageCreateParamsNonStreaming, "stream
 
 /**
  * `maxInput` in Token. Unterhalb von `countFromBytes` ist die Grenze sicher eingehalten: Kein Token ist kürzer
- * als ein Byte, dazu kommen höchstens rund 17 000 Token für Regeln, Werkzeuge und Fotos (Mahlzeit: 4 000).
+ * als ein Byte, dazu kommen höchstens rund 18 000 Token für Regeln, Werkzeuge und Fotos (Mahlzeit: 4 000).
  */
 export const LIMITS = {
   chat: { countFromBytes: 60_000, maxInput: 80_000 },

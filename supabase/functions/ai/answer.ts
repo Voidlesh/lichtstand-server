@@ -1,11 +1,18 @@
 // Ruft Claude auf und reicht den Strom durch. Gebucht wird in jedem Fall, auch bei Fehler, Abbruch und Zeitgrenze.
 import type Anthropic from "@anthropic-ai/sdk";
 import { Stream } from "@anthropic-ai/sdk/core/streaming";
-import { anthropicClient, fromAnthropic, streamError, wasRefusedByApi } from "../_shared/anthropic.ts";
+import {
+  anthropicClient,
+  fromAnthropic,
+  isUnexplained400,
+  streamError,
+  wasRefusedByApi,
+} from "../_shared/anthropic.ts";
 import { inBackground } from "../_shared/background.ts";
 import type { Admin } from "../_shared/db.ts";
 import { ApiError, errorBody } from "../_shared/http.ts";
 import { type AnswerEnd, errorType, log } from "../_shared/log.ts";
+import { forgetUnknownProfile } from "../_shared/profile.ts";
 import { accountState, finishRequest } from "../_shared/quota.ts";
 import { Call, total } from "./bill.ts";
 import type { Question } from "./question.ts";
@@ -13,6 +20,9 @@ import { type CallParams, callParams, LIMITS } from "./params.ts";
 
 /** Supabase beendet den Worker im kostenlosen Tarif nach 150 s, vorher muss gebucht sein. Kürzer nur im Test. */
 const TIME_LIMIT_MS = Number(Deno.env.get("AI_TIME_LIMIT_MS") ?? 130_000);
+
+/** So lange wartet der Server nach dem Auflegen auf die ersten Zahlen, um genau statt mit der Reservierung zu buchen. */
+const HANG_UP_WAIT_MS = 5_000;
 
 interface Job {
   admin: Admin;
@@ -50,11 +60,12 @@ export async function answer(job: Job): Promise<Response> {
 
 class Running {
   readonly #client = anthropicClient();
-  readonly #params: CallParams;
+  #params: CallParams;
   readonly #calls: Call[] = [];
   readonly #stop = new AbortController();
   readonly #start = performance.now();
   readonly #timer: ReturnType<typeof setTimeout>;
+  #hangUpTimer: ReturnType<typeof setTimeout> | undefined;
   #timedOut = false;
   #hungUp = false;
   #anthropicId: string | null = null;
@@ -69,7 +80,8 @@ class Running {
 
   hangUp(): void {
     this.#hungUp = true;
-    this.#stop.abort();
+    if (this.#calls.at(-1)?.hasInput) this.#stop.abort();
+    else this.#hangUpTimer = setTimeout(() => this.#stop.abort(), HANG_UP_WAIT_MS);
   }
 
   asError(caught: unknown): ApiError {
@@ -82,28 +94,48 @@ class Running {
     const { kind, textBytes } = this.job.question;
     const { countFromBytes, maxInput } = LIMITS[kind];
     if (textBytes < countFromBytes) return;
-    const { max_tokens: _, ...params } = this.#params;
-    const { input_tokens } = await this.#client.messages.countTokens(params, { signal: this.#stop.signal });
+    const { input_tokens } = await this.#withProfile(({ max_tokens: _, ...params }) =>
+      this.#client.messages.countTokens(params, { signal: this.#stop.signal })
+    );
     if (input_tokens > maxInput) throw new ApiError("conversation_too_long");
   }
 
   /** Kommt mit den Kopfzeilen zurück, der Strom ist dann noch ungelesen. */
-  async call(): Promise<Response> {
-    const call = new Call(this.#params.max_tokens);
-    this.#calls.push(call);
+  call(): Promise<Response> {
+    return this.#withProfile(async (params) => {
+      // Vermerkt wird nur, was wirklich gesendet wird.
+      if (this.#hungUp || this.#stop.signal.aborted) throw new ApiError("unavailable");
+      const call = new Call(params.max_tokens);
+      this.#calls.push(call);
+      try {
+        const response = await this.#client.messages
+          .create({ ...params, stream: true }, { signal: this.#stop.signal }).asResponse();
+        this.#anthropicId = response.headers.get("request-id");
+        return response;
+      } catch (caught) {
+        if (wasRefusedByApi(caught)) call.refused();
+        throw caught;
+      }
+    });
+  }
+
+  /** Kennt Anthropic das Profil nicht mehr, geht es einmal ohne weiter. */
+  async #withProfile<T>(request: (params: CallParams) => Promise<T>): Promise<T> {
+    const { user_profile_id: profile, ...withoutProfile } = this.#params;
     try {
-      const response = await this.#client.messages
-        .create({ ...this.#params, stream: true }, { signal: this.#stop.signal }).asResponse();
-      this.#anthropicId = response.headers.get("request-id");
-      return response;
+      return await request(this.#params);
     } catch (caught) {
-      if (wasRefusedByApi(caught)) call.refused();
-      throw caught;
+      const { admin, userId } = this.job;
+      if (!profile || !isUnexplained400(caught)) throw caught;
+      if (!await forgetUnknownProfile(admin, userId, profile, this.#stop.signal)) throw caught;
     }
+    this.#params = withoutProfile;
+    return request(withoutProfile);
   }
 
   async book(): Promise<void> {
     clearTimeout(this.#timer);
+    clearTimeout(this.#hangUpTimer);
     await finishRequest(this.job.admin, this.job.requestId, total(this.#calls));
   }
 
@@ -159,7 +191,10 @@ class Running {
         send({ event, data: JSON.stringify({ type: "error", error: { type, message: type } }) });
         throw error;
       }
-      if (event === "message_start") call.started(JSON.parse(data).message.usage);
+      if (event === "message_start") {
+        call.started(JSON.parse(data).message.usage);
+        if (this.#hungUp) this.#stop.abort();
+      }
       if (event === "message_delta") {
         const { delta, usage } = JSON.parse(data) as Anthropic.RawMessageDeltaEvent;
         call.ended(usage);

@@ -5,6 +5,7 @@ import { assistantTools, type Contract, contractOf } from "../_shared/catalog.ts
 import { ApiError } from "../_shared/http.ts";
 import { isPhoto } from "./photo.ts";
 import { isPersona, type Persona, PROMPT_NUMBER } from "./prompts.ts";
+import { isAllowedContext, isAllowedResult } from "./results.ts";
 
 const MAX_BYTES = 6_000_000;
 const MAX_MESSAGES = 160;
@@ -91,15 +92,20 @@ export function checkQuestion(value: unknown, pickContract = contractOf): Questi
       else if (role !== "user") reject();
       else if ((block as Json | null)?.type === "image") {
         images.push({ message: index, length: checkImage(block) });
-      } else checkUserBlock(block);
+      } else checkUserBlock(block, contract);
     }
   });
   if (images.length > MAX_IMAGES) reject();
+  checkContext(messages[0] as Json, contract);
 
   const roles = messages.map((message) => (message as Json).role);
   if (roles[0] !== "user" || roles.at(-1) !== "user") reject();
   // Eine Mahlzeit ist eine einzelne Nachricht mit höchstens einem Foto, kein Gespräch.
-  if (body.kind === "meal" && (messages.length > 1 || images.length > 1)) reject();
+  if (body.kind === "meal") {
+    const blocks = (messages[0] as Json).content as Json[];
+    if (messages.length > 1 || images.length > 1) reject();
+    if (blocks.some(({ type }) => type === "tool_result")) reject();
+  }
 
   const lastAnswer = roles.lastIndexOf("assistant");
   const imageBytes = images.reduce((sum, { length }) => sum + length, 0);
@@ -119,7 +125,13 @@ function chosenModel(choice: unknown): string {
   return choice === "standard" || choice === "thorough" ? MODELS[choice] : reject();
 }
 
-function checkUserBlock(value: unknown): void {
+/** Vor der ersten Frage steht der Block der App mit der Übersicht. Die Frage selbst ist der letzte Text und frei. */
+function checkContext(first: Json, contract: Contract): void {
+  const texts = (first.content as Json[]).filter(({ type }) => type === "text");
+  if (!texts.slice(0, -1).every(({ text }) => isAllowedContext(text as string, contract))) reject();
+}
+
+function checkUserBlock(value: unknown, contract: Contract): void {
   const type = (value as Json | null)?.type;
   if (type === "text") {
     const block = fields(value, ["type", "text"]);
@@ -128,7 +140,7 @@ function checkUserBlock(value: unknown): void {
     const block = fields(value, ["type", "tool_use_id", "content"], ["is_error"]);
     text(block.tool_use_id);
     if (block.is_error !== undefined && typeof block.is_error !== "boolean") reject();
-    if (namesPrivateArea(text(block.content))) reject();
+    if (!isAllowedResult(text(block.content), block.is_error === true, contract)) reject();
   } else reject();
 }
 
@@ -160,29 +172,4 @@ function checkImage(value: unknown): number {
   const { type, media_type, data } = fields(source, ["type", "media_type", "data"]);
   if (type !== "base64" || media_type !== "image/jpeg" || !isPhoto(text(data))) reject();
   return (data as string).length;
-}
-
-const PRIVATE_AREA =
-  /^(cycle|menstrua\w*|period_days|fertil\w*|lab|labs|lab_\w+|laboratory\w*|glucose\w*|blood_(glucose|sugar|pressure)\w*|systolic\w*|diastolic\w*)$/;
-
-/**
- * Zyklus, Laborwerte, Blutzucker und Blutdruck gehen nie an die KI, auch nicht der Hinweis, dass es sie gibt.
- * Die App liefert sie nicht. Taucht doch ein Feld oder eine Kennung mit so einem Namen auf, ist sie fehlerhaft.
- */
-function namesPrivateArea(content: string): boolean {
-  let found = false;
-  const look = (name: string) => {
-    const snake = name.replace(/([a-z])([A-Z])/g, "$1_$2").replaceAll("-", "_").toLowerCase();
-    if (PRIVATE_AREA.test(snake)) found = true;
-  };
-  try {
-    JSON.parse(content, (key, value) => {
-      look(key);
-      if (typeof value === "string") look(value);
-      return value;
-    });
-  } catch {
-    return false; // Kein JSON, zum Beispiel eine kurze Fehlermeldung der App.
-  }
-  return found;
 }

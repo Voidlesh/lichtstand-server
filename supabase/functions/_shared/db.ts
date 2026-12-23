@@ -10,7 +10,7 @@ type Database = {
       accounts: {
         Row: { user_id: string; last_seen: string; anthropic_profile: string | null };
         Insert: { user_id: string };
-        Update: { last_seen?: string; anthropic_profile?: string };
+        Update: { last_seen?: string; anthropic_profile?: string | null };
         Relationships: [];
       };
     };

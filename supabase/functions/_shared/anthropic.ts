@@ -19,9 +19,22 @@ export function anthropicClient(): Anthropic {
   });
 }
 
-/** Hat Anthropic die Anfrage mit einem Fehler beantwortet? Dann hat das Modell nicht gerechnet. */
+/**
+ * Hat Anthropic abgelehnt, bevor das Modell rechnete? Das gilt für 4xx und 529 (überlastet). Bei 500 und 504
+ * steht nirgends, dass nichts berechnet wird: Dort bleiben die Kosten unbekannt.
+ */
 export function wasRefusedByApi(caught: unknown): boolean {
-  return caught instanceof APIError && caught.status !== undefined;
+  if (!(caught instanceof APIError) || caught.status === undefined) return false;
+  return caught.status < 500 || caught.status === 529;
+}
+
+/** 400 ohne erkennbaren Grund. Auch eine unbekannte Profilkennung sieht so aus. */
+export function isUnexplained400(caught: unknown): boolean {
+  return caught instanceof APIError && caught.status === 400 && errorCode(caught) === "unavailable";
+}
+
+export function isNotFound(caught: unknown): boolean {
+  return caught instanceof APIError && caught.status === 404;
 }
 
 /** Fehler, der nach dem Status 200 als Ereignis im Strom kommt. */
@@ -45,6 +58,8 @@ export function fromAnthropic(caught: unknown, revision?: string): ApiError {
  */
 function errorCode({ status, type, errorCode, apiMessage }: APIError): ErrorCode {
   if (errorCode === "enforced_spend_limit_reached") return "budget_used";
+  // Guthaben leer oder Zahlung gescheitert.
+  if (status === 402 || type === "billing_error") return "budget_used";
   // Mitten im Strom gibt es keinen Status, nur die Art.
   if (status === 429 || status === 529 || type === "overloaded_error" || type === "rate_limit_error") {
     return "overloaded";

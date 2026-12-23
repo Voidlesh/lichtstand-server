@@ -12,6 +12,10 @@ export class Call {
 
   constructor(readonly maxOutput: number) {}
 
+  get hasInput(): boolean {
+    return this.#input !== null;
+  }
+
   /** `message_start`: Die Eingabe steht fest, die Ausgabe noch nicht. */
   started(usage: Anthropic.Usage): void {
     this.#input = {
@@ -33,7 +37,7 @@ export class Call {
     this.#output = usage.output_tokens;
   }
 
-  /** Anthropic hat mit einem Fehler geantwortet, bevor das Modell lief. */
+  /** Anthropic hat abgelehnt, ohne dass das Modell lief. */
   refused(): void {
     this.#refused = true;
   }

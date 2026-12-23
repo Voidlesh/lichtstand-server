@@ -30,6 +30,10 @@ export type Reply =
     stop?: string;
     usage?: Partial<Usage>;
     /** Nach dem ersten Textstück: Strom endet, Verbindung reißt ab, es kommen nur noch `ping`, oder ein Fehler kommt als Ereignis. */
+    /** So viele ms kommt vor `message_start` nur `ping`. */
+    startAfter?: number;
+    /** Nach den Endzahlen reißt der Strom ab, `message_stop` fehlt. */
+    withoutStop?: boolean;
     then?: "end" | "break" | "hang" | { error: string; message: string };
   }
   | { status: number; type: string; message: string; error_code?: string }
@@ -82,6 +86,42 @@ export function countTokens(body: Json): number {
   return tokens;
 }
 
+/** Schlüsselwörter, die strukturierte Ausgaben nicht kennen (docs: structured-outputs/schema-rules). */
+const NOT_IN_SCHEMA = [
+  "oneOf",
+  "not",
+  "nullable",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "maxItems",
+  "uniqueItems",
+  "example",
+];
+
+function schemaObjection(schema: Json): string | null {
+  const wrong = NOT_IN_SCHEMA.find((key) => key in schema);
+  if (wrong) return `output_config.format.schema: ${wrong} is not supported`;
+  if ((schema.minItems ?? 0) > 1) return "output_config.format.schema: minItems";
+  if (schema.type === "object" && schema.additionalProperties !== false) {
+    return "output_config.format.schema: additionalProperties must be false";
+  }
+  const inner = [...Object.values(schema.properties ?? {}), ...schema.anyOf ?? [], ...schema.allOf ?? []];
+  if (schema.items) inner.push(schema.items);
+  return inner.map((part) => schemaObjection(part as Json)).find(Boolean) ?? null;
+}
+
+function imageObjection({ source }: Json): string | null {
+  if (source?.type !== "base64" || source.media_type !== "image/jpeg") return "image: source";
+  try {
+    return atob(source.data).startsWith("\xff\xd8\xff") ? null : "image: Could not process image";
+  } catch {
+    return "image: invalid base64 data";
+  }
+}
+
 const ALLOWED = [
   "model",
   "max_tokens",
@@ -114,6 +154,14 @@ async function objection(body: Json, counting: boolean): Promise<string | null> 
   const marks = JSON.stringify(body).match(/"cache_control":/g)?.length ?? 0;
   if (marks > 4) return "A maximum of 4 blocks with cache_control may be provided.";
 
+  const format = body.output_config?.format;
+  if (format && format.type !== "json_schema") return "output_config.format.type";
+  const wrongSchema = format && schemaObjection(format.schema);
+  if (wrongSchema) return wrongSchema;
+  for (const { name, input_schema } of body.tools ?? []) {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name) || input_schema?.type !== "object") return `tools: ${name}`;
+  }
+
   const tools = new Set((body.tools ?? []).map((tool: Json) => tool.name));
   let open: string[] = [];
   for (const [index, { role, content }] of body.messages.entries()) {
@@ -125,6 +173,12 @@ async function objection(body: Json, counting: boolean): Promise<string | null> 
     open = content.filter((block: Json) => block.type === "tool_use").map((block: Json) => block.id);
     for (const [at, block] of content.entries()) {
       if (block.type === "text" && block.text === "") return "text content blocks must be non-empty";
+      if (block.type === "image") {
+        const wrongImage = imageObjection(block);
+        if (wrongImage) return wrongImage;
+      }
+      const id = block.type === "tool_use" ? block.id : block.tool_use_id;
+      if (id !== undefined && !/^[a-zA-Z0-9_-]+$/.test(id)) return `messages.${index}: tool id pattern`;
       if (block.type === "tool_use" && !tools.has(block.name)) return "unknown tool";
       if (block.type !== "thinking") continue;
       const before = [...body.messages.slice(0, index), { role, content: content.slice(0, at) }];
@@ -193,7 +247,7 @@ async function* events(body: Json, reply: Extract<Reply, { content?: Block[] }>)
     delta: { stop_reason: reply.stop ?? "end_turn", stop_sequence: null },
     usage: { output_tokens: usage.output_tokens },
   });
-  yield event("message_stop", { type: "message_stop" });
+  if (!reply.withoutStop) yield event("message_stop", { type: "message_stop" });
 }
 
 export class FakeAnthropic {
@@ -201,9 +255,12 @@ export class FakeAnthropic {
   replies: Reply[] = [];
   /** Status für POST /v1/user_profiles. */
   profileStatus = 200;
+  /** Profile dieser Organisation. Jede andere Kennung ergibt 400. */
+  readonly profiles = new Set<string>();
+  /** Antwort auf count_tokens statt der gezählten Zahl. */
+  countReply: { status: number; type: string } | "silent" | null = null;
   readonly received: Received[] = [];
   #server = Deno.serve({ hostname: "0.0.0.0", port: PORT, onListen() {} }, (req) => this.#handle(req));
-  #profiles = 0;
   #release: (() => void)[] = [];
 
   to(path: string): Received[] {
@@ -221,9 +278,15 @@ export class FakeAnthropic {
     await this.#server.shutdown();
   }
 
+  #newProfile(): string {
+    const id = `uprof_nachgestellt${this.profiles.size + 1}`;
+    this.profiles.add(id);
+    return id;
+  }
+
   async #handle(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
-    const body = await req.json();
+    const body = req.method === "POST" ? await req.json() : null;
     const received: Received = { path, headers: req.headers, body, aborted: false };
     this.received.push(received);
 
@@ -245,19 +308,32 @@ export class FakeAnthropic {
 
     if (path === "/v1/user_profiles") {
       if (this.profileStatus !== 200) return error(this.profileStatus, "api_error", "GEHEIM-profil");
-      return Response.json({ type: "user_profile", id: `uprof_nachgestellt${++this.#profiles}` }, {
-        headers,
-      });
+      return Response.json({ type: "user_profile", id: this.#newProfile() }, { headers });
+    }
+    const asked = path.match(/^\/v1\/user_profiles\/(.+)$/)?.[1];
+    if (asked) {
+      if (!this.profiles.has(asked)) return error(404, "not_found_error", "GEHEIM-profil");
+      return Response.json({ type: "user_profile", id: asked }, { headers });
     }
     const counting = path === "/v1/messages/count_tokens";
     if (!counting && path !== "/v1/messages") return error(404, "not_found_error", path);
     const wrong = await objection(body, counting);
     if (wrong) return error(400, "invalid_request_error", wrong);
+    const profile = req.headers.get("anthropic-user-profile-id");
+    if (profile !== null && !this.profiles.has(profile)) {
+      return error(400, "invalid_request_error", "GEHEIM-profil unbekannt");
+    }
+    const waiting = new Promise<void>((resolve) => this.#release.push(resolve));
+    const refused = counting ? this.countReply : null;
+    if (refused === "silent") {
+      await waiting;
+      return new Response();
+    }
+    if (refused) return error(refused.status, refused.type, "GEHEIM-zaehlen");
     if (counting) return Response.json({ input_tokens: countTokens(body) }, { headers });
     if (body.stream !== true) return error(400, "invalid_request_error", "stream");
 
     const reply = this.replies.shift() ?? { content: [{ type: "text", text: "Gut." }] };
-    const waiting = new Promise<void>((resolve) => this.#release.push(resolve));
     if (reply === "silent") {
       await waiting;
       return new Response();
@@ -272,6 +348,11 @@ export class FakeAnthropic {
         const send = (text: string) => received.aborted || controller.enqueue(encoder.encode(text));
         if (reply !== "pings" && "raw" in reply) send(reply.raw);
         else {
+          if (reply !== "pings" && reply.startAfter) {
+            const alive = setInterval(() => send(event("ping", { type: "ping" })), 100);
+            await new Promise((resolve) => setTimeout(resolve, reply.startAfter));
+            clearInterval(alive);
+          }
           if (reply !== "pings") { for await (const text of events(body, reply)) send(text); }
           const then = reply === "pings" ? "hang" : reply.then;
           if (then === "break") return controller.error(new Error("abgerissen"));

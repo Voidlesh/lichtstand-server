@@ -311,10 +311,92 @@ const probes: Probe[] = [
     ),
   },
   {
-    guard: "Zyklus, Labor, Blutzucker und Blutdruck werden abgelehnt",
+    guard: "Unbekannte Felder in Ergebnissen werden abgelehnt",
     file: "ki",
     test: "Unerlaubtes wird",
-    ...editFile("ai/question.ts", "if (namesPrivateArea(text(block.content))) reject();", ""),
+    ...editFile("ai/results.ts", "if (!fields.has(name)) return false;", ""),
+  },
+  {
+    guard: "Unbekannte Kennungen werden abgelehnt",
+    file: "unit/ki",
+    test: "Ergebnisse, die der Vertrag",
+    ...editFile("ai/results.ts", "|| ids.has(content)", "|| content", { restart: false }),
+  },
+  {
+    guard: "Unbekannte Auswahl wird abgelehnt",
+    file: "unit/ki",
+    test: "Ergebnisse, die der Vertrag",
+    ...editFile("ai/results.ts", "if (allowed && !allowed.has(content)) return false;", "", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Text statt Ergebnis nur als kurze Fehlermeldung",
+    file: "unit/ki",
+    test: "Ergebnisse, die der Vertrag",
+    ...editFile("ai/results.ts", "return isError && content.length <= MAX_ERROR_TEXT;", "return true;", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Freie Namen werden nicht durchsucht",
+    file: "unit/ki",
+    test: "Eigene Namen",
+    ...editFile("ai/results.ts", 'name === "id" ||', 'name === "id" || name === "name" ||', {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Übersicht vor der ersten Frage wird geprüft",
+    file: "ki",
+    test: "Unerlaubtes wird",
+    ...editFile("ai/question.ts", "checkContext(messages[0] as Json, contract);", ""),
+  },
+  {
+    guard: "Die eigene Frage bleibt frei",
+    file: "unit/ki",
+    test: "Übersicht vor der ersten Frage",
+    ...editFile("ai/question.ts", "texts.slice(0, -1).every", "texts.every", { restart: false }),
+  },
+  {
+    guard: "Vom Foto wird nur der Kopf dekodiert",
+    file: "unit/ki",
+    test: "Foto: Maße",
+    ...editFile("ai/photo.ts", "Math.ceil((at + count) / 3) * 4", "undefined", { restart: false }),
+  },
+  {
+    guard: "Nach 500 und 504 bleibt die Reservierung",
+    file: "ki",
+    test: "500 und 504",
+    ...editFile(
+      "_shared/anthropic.ts",
+      "return caught.status < 500 || caught.status === 529;",
+      "return true;",
+    ),
+  },
+  {
+    guard: "Nach dem Auflegen auf die ersten Zahlen warten",
+    file: "ki",
+    test: "App legt auf",
+    ...editFile("ai/answer.ts", "if (this.#calls.at(-1)?.hasInput) this.#stop", "if (true) this.#stop"),
+  },
+  {
+    guard: "Leeres Guthaben wird erkannt",
+    file: "ki",
+    test: "Fehler vor dem Strom",
+    ...editFile("_shared/anthropic.ts", 'if (status === 402 || type === "billing_error")', "if (false)"),
+  },
+  {
+    guard: "Unbekanntes Profil hält die Anfrage nicht auf",
+    file: "ki",
+    test: "Unbekanntes Profil",
+    ...editFile("ai/answer.ts", "if (!profile || !isUnexplained400(caught)) throw caught;", "throw caught;"),
+  },
+  {
+    guard: "Ein vorhandenes Profil wird nie umgangen",
+    file: "ki",
+    test: "Unbekanntes Profil",
+    ...editFile("_shared/profile.ts", "    return false;\n  } catch", "  } catch"),
   },
   {
     guard: "Nur Werkzeuge aus dem Vertrag",
