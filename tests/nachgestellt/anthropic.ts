@@ -45,6 +45,7 @@ export type Reply =
   | "silent";
 
 export interface Received {
+  method: string;
   path: string;
   headers: Headers;
   body: Json;
@@ -256,6 +257,8 @@ export class FakeAnthropic {
   replies: Reply[] = [];
   /** Status für POST /v1/user_profiles. */
   profileStatus = 200;
+  /** Status für DELETE /v1/user_profiles/…. */
+  deleteStatus = 200;
   /** Profile dieser Organisation. Jede andere Kennung ergibt 400. */
   readonly profiles = new Set<string>();
   /** Antwort auf count_tokens statt der gezählten Zahl. */
@@ -288,7 +291,7 @@ export class FakeAnthropic {
   async #handle(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
     const body = req.method === "POST" ? await req.json() : null;
-    const received: Received = { path, headers: req.headers, body, aborted: false };
+    const received: Received = { method: req.method, path, headers: req.headers, body, aborted: false };
     this.received.push(received);
 
     const headers = { "request-id": `req_nachgestellt${this.received.length}` };
@@ -313,7 +316,14 @@ export class FakeAnthropic {
     }
     const asked = path.match(/^\/v1\/user_profiles\/(.+)$/)?.[1];
     if (asked) {
+      if (req.method === "DELETE" && this.deleteStatus !== 200) {
+        return error(this.deleteStatus, "api_error", "GEHEIM-profil");
+      }
       if (!this.profiles.has(asked)) return error(404, "not_found_error", "GEHEIM-profil");
+      if (req.method === "DELETE") {
+        this.profiles.delete(asked);
+        return Response.json({ type: "user_profile_deleted", id: asked }, { headers });
+      }
       return Response.json({ type: "user_profile", id: asked }, { headers });
     }
     const counting = path === "/v1/messages/count_tokens";

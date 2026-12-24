@@ -18,5 +18,5 @@ if (userId === undefined) {
   }
   const { error } = await admin.auth.admin.deleteUser(userId);
   if (error) fail(error.status === 404 ? "Dieses Konto gibt es nicht." : `Nicht gelöscht (${error.status}).`);
-  print("Gelöscht.");
+  print("Gelöscht. Das Profil bei Anthropic bleibt, es trägt keine Angaben zur Person.");
 }

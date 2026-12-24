@@ -56,3 +56,15 @@ export async function forgetUnknownProfile(
   );
   return true;
 }
+
+/**
+ * Nach dem Löschen des Kontos. Scheitert es, bleibt das Konto trotzdem gelöscht. Wiederholen ist hier harmlos.
+ * Anthropic behält Aufzeichnungen zur Sicherheit.
+ */
+export async function deleteProfile(profile: string, userId: string): Promise<void> {
+  try {
+    await anthropicClient().userProfiles.delete(profile, {}, { timeout: 10_000, maxRetries: 2 });
+  } catch (caught) {
+    if (!isNotFound(caught)) log("profile_not_deleted", { user: userId });
+  }
+}

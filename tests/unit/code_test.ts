@@ -1,5 +1,5 @@
 import { assertEquals, assertMatch } from "@std/assert";
-import { hashCode, newCode } from "../../scripts/_code.ts";
+import { hashCode, newCode } from "../../supabase/functions/_shared/code.ts";
 
 Deno.test("Code: Form, nur erlaubte Zeichen, alle kommen vor", () => {
   const seen = new Set<string>();

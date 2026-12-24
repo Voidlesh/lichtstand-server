@@ -1,0 +1,137 @@
+// Übertragung vom iPhone: nur, was der Vertrag beschreibt, nur verschlüsselt, und Löschen geht immer.
+import { assert, assertEquals, assertFalse } from "@std/assert";
+import { setSwitch, sql, test } from "./_hilfe.ts";
+import type { Json } from "./_ki.ts";
+import { App, AREAS, callTool, connectAi, example, type Reply } from "./_verbinden.ts";
+
+const stored = async (app: App): Promise<string[]> => {
+  const rows = await sql`select area from public.areas where user_id = ${app.session.userId} order by area`;
+  return rows.map(({ area }) => area);
+};
+
+function expect({ status, body }: Reply, code: number, name: string | null, what = ""): void {
+  assertEquals([status, body?.code ?? null], [code, name], what);
+}
+
+test("Jeder Bereich des Vertrags wird angenommen und ersetzt den alten", async () => {
+  const app = await App.signedIn();
+  for (const area of AREAS) expect(await app.put(area, example(area)), 204, null, area);
+  assertEquals(await stored(app), [...AREAS].sort());
+
+  const sleep = example("sleep");
+  expect(await app.put("sleep", { ...sleep, days: [] }), 204, null);
+  assertEquals((await stored(app)).length, AREAS.length);
+});
+
+test("Labor, Zyklus, Blutzucker, Blutdruck und jedes andere fremde Feld: 400, nichts gespeichert", async () => {
+  const app = await App.signedIn();
+  const names = ["lab_results", "cycle", "blood_glucose", "blood_pressure", "blutdruck", "irgendwas"];
+  for (const area of AREAS) {
+    const data = example(area);
+    for (const name of names) {
+      expect(await app.put(area, { ...data, [name]: 1 }), 400, "invalid_request", `${area}.${name}`);
+    }
+    const inside = { ...data, overview: { ...data.overview, cycle: "GEHEIM-phase" } };
+    expect(await app.put(area, inside), 400, "invalid_request", `${area}.overview.cycle`);
+  }
+  for (const area of ["cycle", "lab_results", "blood_glucose", "toString", "__proto__"]) {
+    expect(await app.put(area, example("sleep")), 404, "not_found", area);
+  }
+  assertEquals(await stored(app), []);
+});
+
+test("Rahmen, Beispieldaten, Größe und Fassung werden geprüft", async () => {
+  const app = await App.signedIn();
+  const sleep = example("sleep");
+  const bad: Record<string, Reply> = {
+    "Beispieldaten": await app.put("sleep", { ...sleep, is_demo: true }),
+    "anderer Stand außen": await app.put("sleep", sleep, { as_of: "2026-06-17T18:00:00+02:00" }),
+    "Stand ohne Zeitzone": await app.put("sleep", { ...sleep, as_of: "2026-06-17T19:00:00" }),
+    "Stand ist kein Datum": await app.put("sleep", { ...sleep, as_of: "gestern" }),
+    "Feld im Rahmen": await app.put("sleep", sleep, { cycle: 1 }),
+    "neuere Fassung": await app.put("sleep", { ...sleep, schema: 2 }),
+    "falscher Bereich": await app.put("load", sleep),
+  };
+  for (const [what, answer] of Object.entries(bad)) expect(answer, 400, "invalid_request", what);
+  expect(await app.put("sleep", { ...sleep, schema: 0 }), 409, "app_outdated");
+  const days = Array.from({ length: 9_000 }, () => ({ date: "2026-06-17", score: 80 }));
+  expect(await app.put("sleep", { ...sleep, days }), 413, "area_too_large");
+  assertEquals(await stored(app), []);
+});
+
+test("In der Datenbank steht kein lesbarer Wert, und eine Zeile passt nur an ihren Platz", async () => {
+  const [app, other] = [await App.signedIn(), await App.signedIn()];
+  const nutrition = example("nutrition");
+  const meal = { id: "0a1b2c3d", name: "GEHEIM-mahlzeit", slot: "lunch", time: "12:30" };
+  const data: Json = { ...nutrition, days: [{ date: nutrition.today, kcal: 98765, meals: [meal] }] };
+  await app.put("nutrition", data);
+  const [first] = await sql`select payload, areas::text as line from public.areas
+    where user_id = ${app.session.userId}`;
+  const bytes = new TextDecoder("latin1").decode(first!.payload);
+  for (const word of ["GEHEIM", "98765", "kcal", "2026"]) assertFalse(bytes.includes(word), word);
+  await app.put("nutrition", data);
+  const [second] = await sql`select payload from public.areas where user_id = ${app.session.userId}`;
+  assertFalse(first!.payload.equals(second!.payload), "gleicher Inhalt sieht jedes Mal anders aus");
+
+  // Wer in der Datenbank eine Zeile in ein anderes Konto kopiert, bekommt sie dort nicht zu lesen.
+  const { token } = await connectAi(other, { areas: ["nutrition"] });
+  await sql`insert into public.areas select ${other.session.userId}, area, as_of, schema, payload
+    from public.areas where user_id = ${app.session.userId}`;
+  const answer = await callTool(token, "get_nutrition", { from: nutrition.today, to: nutrition.today });
+  assert(answer.isError);
+  assertFalse(answer.text.includes("GEHEIM"));
+});
+
+test("Freigabe eines Bereichs beendet: Werte weg, auch aus den Rechten jeder Verbindung", async () => {
+  const app = await App.signedIn();
+  for (const area of ["sleep", "nutrition"]) await app.put(area, example(area));
+  const { token } = await connectAi(app, { areas: ["sleep", "nutrition"], write_areas: ["nutrition"] });
+  expect(await app.call("sync/areas/nutrition", { method: "DELETE" }), 204, null);
+  assertEquals(await stored(app), ["sleep"]);
+  const [connection] = await app.connections();
+  assertEquals([connection!.areas, connection!.write_areas], [["sleep"], []]);
+  assert((await callTool(token, "get_nutrition", { from: "2026-06-17", to: "2026-06-17" })).isError);
+});
+
+test("DELETE /sync löscht alles und trennt alle, das fremde Konto bleibt", async () => {
+  const [app, other] = [await App.signedIn(), await App.signedIn()];
+  for (const one of [app, other]) await one.put("sleep", example("sleep"));
+  const mine = [await connectAi(app), await connectAi(app)];
+  const theirs = await connectAi(other);
+  await app.code();
+  expect(await app.call("sync", { method: "DELETE" }), 204, null);
+  assertEquals([await stored(app), await app.connections()], [[], []]);
+  for (const { token } of mine) assertEquals((await callTool(token, "get_overview")).status, 401);
+  assertEquals((await app.current()).state, "expired", "offener Code ist auch weg");
+  assertEquals(await stored(other), ["sleep"]);
+  assertFalse((await callTool(theirs.token, "get_overview")).isError);
+});
+
+test("Schalter aus oder Konto gesperrt: Übertragen nicht, Löschen und Trennen doch", async () => {
+  for (const obstacle of ["sync", "blocked"]) {
+    const app = await App.signedIn();
+    await app.put("sleep", example("sleep"));
+    await app.put("load", example("load"));
+    const { token } = await connectAi(app);
+    if (obstacle === "sync") await setSwitch("sync", "off");
+    else await sql`update public.accounts set blocked = true where user_id = ${app.session.userId}`;
+    const answer = await app.put("sleep", example("sleep"));
+    expect(answer, obstacle === "sync" ? 503 : 403, obstacle === "sync" ? "sync_off" : "blocked");
+    expect(await app.call("sync/areas/load", { method: "DELETE" }), 204, null, obstacle);
+    assertEquals(await stored(app), ["sleep"]);
+    expect(await app.call("sync", { method: "DELETE" }), 204, null, obstacle);
+    assertEquals(await stored(app), []);
+    assertEquals((await callTool(token, "get_overview")).status, 401, obstacle);
+    await setSwitch("sync", "on");
+  }
+});
+
+test("Pfade und Methoden", async () => {
+  const app = await App.signedIn();
+  expect(await app.call("sync/areas"), 404, "not_found");
+  expect(await app.call("sync/changes"), 404, "not_found");
+  expect(await app.call("sync/areas/sleep/x"), 404, "not_found");
+  expect(await app.call("sync/areas/sleep"), 405, "method_not_allowed");
+  expect(await app.call("sync", { method: "PUT", body: "{}" }), 405, "method_not_allowed");
+  expect(await app.call("sync/areas/sleep", { method: "PUT", body: "{kaputt" }), 400, "invalid_request");
+});

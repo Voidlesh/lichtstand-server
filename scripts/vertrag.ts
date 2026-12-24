@@ -68,21 +68,27 @@ function readState(): Map<number, string> {
   );
 }
 
-function modules(numbers: number[]): string {
-  const imports = numbers.flatMap((n) => [
-    `import aktionen${n} from "./${n}/aktionen.json" with { type: "json" };`,
-    `import mahlzeit${n} from "./${n}/mahlzeit.json" with { type: "json" };`,
-  ]);
-  const entries = numbers.map((n) => `  ${n}: { aktionen: aktionen${n}, mahlzeit: mahlzeit${n} },`);
-  return [
-    "// Erzeugt von scripts/vertrag.ts, nicht von Hand ändern.",
-    ...imports,
-    "",
-    "export const CONTRACTS = {",
-    ...entries,
-    "};",
-    "",
-  ].join("\n");
+/** Je Zweck eine Datei, damit eine Function nur lädt, was sie braucht. */
+const MODULES: Record<string, { name: string; parts: string[] }> = {
+  "fassungen.ts": { name: "CONTRACTS", parts: ["aktionen", "mahlzeit"] },
+  "bereiche.ts": { name: "AREAS", parts: ["bereiche"] },
+  "uebungen.ts": { name: "EXERCISES", parts: ["uebungen"] },
+};
+
+function modules(numbers: number[]): Map<string, string> {
+  return new Map(
+    Object.entries(MODULES).map(([file, { name, parts }]) => {
+      const imports = numbers.flatMap((n) =>
+        parts.map((part) => `import ${part}${n} from "./${n}/${part}.json" with { type: "json" };`)
+      );
+      const entries = numbers.map((n) => {
+        const all = parts.map((part) => `${part}: ${part}${n}`).join(", ");
+        return `  ${n}: ${parts.length > 1 ? `{ ${all} }` : `${parts[0]}${n}`},`;
+      });
+      const lines = ["// Erzeugt von scripts/vertrag.ts, nicht von Hand ändern.", ...imports, ""];
+      return [file, [...lines, `export const ${name} = {`, ...entries, "};", ""].join("\n")];
+    }),
+  );
 }
 
 async function fetchContract(app: string, ref: string): Promise<void> {
@@ -105,7 +111,7 @@ async function fetchContract(app: string, ref: string): Promise<void> {
     await Deno.remove(new URL(`${old}/`, ROOT), { recursive: true });
   }
   await Deno.writeTextFile(new URL("STAND", ROOT), numbers.map((n) => `${n} ${state.get(n)}\n`).join(""));
-  await Deno.writeTextFile(new URL("fassungen.ts", ROOT), modules(numbers));
+  for (const [file, text] of modules(numbers)) await Deno.writeTextFile(new URL(file, ROOT), text);
   print(`Fassung ${number}: ${found.files.size} Dateien. Vorhanden: ${numbers.join(", ")}`);
 }
 
@@ -113,8 +119,8 @@ async function check(app: string): Promise<void> {
   const state = readState();
   const numbers = [...state.keys()];
   if (numbers.length === 0) fail("vertrag/STAND ist leer.");
-  if (Deno.readTextFileSync(new URL("fassungen.ts", ROOT)) !== modules(numbers)) {
-    fail("fassungen.ts passt nicht zu STAND.");
+  for (const [file, text] of modules(numbers)) {
+    if (Deno.readTextFileSync(new URL(file, ROOT)) !== text) fail(`${file} passt nicht zu STAND.`);
   }
   const main = await remote(app, "origin/main");
   for (const [number, commit] of state) {

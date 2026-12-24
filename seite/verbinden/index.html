@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#1f2023">
+    <meta name="robots" content="noindex">
+    <title>KI mit Lichtstand verbinden</title>
+    <link rel="icon" href="/kugel.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/stil.css">
+    <script type="module" src="/verbinden/verbinden.js"></script>
+  </head>
+  <body>
+    <main class="flow">
+      <header>
+        <img class="orb" src="/kugel.svg" alt="" width="120" height="120">
+        <h1>KI mit Lichtstand verbinden</h1>
+        <ol class="steps" aria-label="Ablauf">
+          <li data-step="code">Code eingeben</li>
+          <li data-step="number">Zahl in Lichtstand eintippen</li>
+          <li data-step="done">Auf dem iPhone erlauben</li>
+        </ol>
+      </header>
+
+      <div class="card">
+        <noscript>
+          <h2>Diese Seite braucht JavaScript</h2>
+          <p>Schalte es in deinem Browser ein und lade die Seite neu. Sie lädt nichts von anderen Anbietern und setzt keine
+          Cookies.</p>
+        </noscript>
+
+        <form data-view="code" novalidate hidden>
+          <h2 tabindex="-1">Code aus Lichtstand</h2>
+          <p
+            id="where">Öffne Lichtstand auf deinem iPhone, dann Einstellungen, Deine eigene KI, Verbinden. Gib hier den
+          Code ein.</p>
+          <label for="code">Code</label>
+          <input id="code" name="code" type="text" placeholder="XXXX-XXXX" maxlength="12" autocomplete="off"
+            autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"
+            aria-describedby="where problem">
+          <p id="problem" class="problem" role="alert"></p>
+          <button type="submit">Weiter</button>
+          <p
+            class="warning">Gib den Code nur ein, wenn du gerade selbst eine KI verbindest. Lichtstand fragt dich nie per
+          Nachricht danach.</p>
+        </form>
+
+        <section data-view="number" hidden>
+          <h2 tabindex="-1">Deine Zahl</h2>
+          <p class="number" id="number"></p>
+          <p class="lead" role="status" id="lead"></p>
+          <p class="waiting" role="status" id="waiting"></p>
+        </section>
+
+        <section data-view="message" hidden>
+          <h2 tabindex="-1" id="title"></h2>
+          <p id="text"></p>
+          <button type="button" id="again" hidden>Noch einmal versuchen</button>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

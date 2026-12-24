@@ -8,6 +8,8 @@ const allowed: Record<string, RegExp> = {
   ai: onOff,
   sync: onOff,
   mcp: onOff,
+  // Steht als `aud` in jedem Token einer KI. Ohne sie bekommt keine eines.
+  mcp_url: /^https?:\/\/[a-z0-9.:-]+\/functions\/v1\/mcp$/,
   monthly_cap_microusd: amount,
   daily_cap_microusd: amount,
 };
@@ -15,7 +17,10 @@ const allowed: Record<string, RegExp> = {
 const [key, value] = Deno.args;
 if (key !== undefined && !(value !== undefined && Object.hasOwn(allowed, key) && allowed[key]!.test(value))) {
   fail(
-    `Erlaubt: ${Object.keys(allowed).join(", ")}. Wert: on oder off, bei Grenzen Mikrodollar als ganze Zahl.`,
+    `Erlaubt: ${
+      Object.keys(allowed).join(", ")
+    }. Wert: on oder off, bei Grenzen Mikrodollar als ganze Zahl, ` +
+      "bei mcp_url <Projekt>/functions/v1/mcp.",
   );
 }
 

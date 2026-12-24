@@ -1,4 +1,4 @@
-// Was die App je Fassung des Vertrags kann: Werkzeuge und Schema der Mahlzeit.
+// Was die App je Fassung des Vertrags kann: Werkzeuge, Schema der Mahlzeit, Bereiche für den Abgleich.
 import type Anthropic from "@anthropic-ai/sdk";
 import { CONTRACTS } from "../../../vertrag/fassungen.ts";
 import { ApiError } from "./http.ts";
@@ -8,8 +8,13 @@ export interface Contract {
     contract: number;
     actions: {
       id: string;
+      kind: string;
+      title: string;
       summary: string;
       channels: string[];
+      /** `area`: braucht den Bereich in `area`. */
+      access: string;
+      area?: string;
       schema: Record<string, unknown>;
       /** Fehlt nur bei Aktionen, die der Server selbst beantwortet. */
       result?: Record<string, unknown>;
@@ -26,6 +31,23 @@ export function contractOf(number: number, held: Record<number, Contract> = CONT
   if (contract) return contract;
   const oldest = Math.min(...Object.keys(held).map(Number));
   throw new ApiError(number < oldest ? "app_outdated" : "invalid_request");
+}
+
+/** Für Kanäle ohne eigene Angabe der Fassung. */
+export function newestContract(held: Record<number, Contract> = CONTRACTS): Contract {
+  return held[Math.max(...Object.keys(held).map(Number))]!;
+}
+
+/** Eigene Einträge haben keine feste Kennung, über sie entscheidet die Freigabe in der App. */
+export function hiddenTags({ aktionen }: Contract, channel: "assistant" | "mcp"): Set<string> {
+  return new Set(
+    aktionen.journal_tags.filter(({ readable_by }) => !readable_by.includes(channel)).map(({ id }) => id),
+  );
+}
+
+/** Bereiche, in denen überhaupt etwas geändert werden kann. */
+export function writableAreas({ aktionen }: Contract): Set<string> {
+  return new Set(aktionen.actions.flatMap(({ kind, area }) => kind === "write" && area ? [area] : []));
 }
 
 /** Reihenfolge wie im Vertrag: Jede Änderung daran macht Zwischenspeicher und Denkblöcke ungültig. */

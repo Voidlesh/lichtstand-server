@@ -1,7 +1,7 @@
 // Gemeinsames für die Tests am lokalen Stapel. Werte kommen aus .env.lokal (scripts/lokal.sh).
 import { assertEquals } from "@std/assert";
 import postgres from "postgres";
-import { hashCode, newCode } from "../../scripts/_code.ts";
+import { hashCode, newCode } from "../../supabase/functions/_shared/code.ts";
 
 function env(name: string): string {
   const value = Deno.env.get(name);
@@ -44,6 +44,7 @@ export async function reset(): Promise<void> {
   await setSwitch("ai", "on");
   await setSwitch("sync", "on");
   await setSwitch("mcp", "on");
+  await setSwitch("mcp_url", `${API}/functions/v1/mcp`);
   await setSwitch("daily_cap_microusd", "3000000");
   await setSwitch("monthly_cap_microusd", "20000000");
 }

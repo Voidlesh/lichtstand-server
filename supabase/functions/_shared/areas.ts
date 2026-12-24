@@ -1,0 +1,80 @@
+// Die Bereiche, die das iPhone für die eigene KI überträgt. Jeder enthält schon, was dasselbe Werkzeug in der App
+// zeigt.
+import { AREAS } from "../../../vertrag/bereiche.ts";
+import { hiddenTags, newestContract } from "./catalog.ts";
+import { type Admin, unwrap } from "./db.ts";
+import { open, seal } from "./crypto.ts";
+import { ApiError } from "./http.ts";
+import { fits, type Schema } from "./schema.ts";
+
+export interface AreaContract {
+  schema: number;
+  maximum_bytes: number;
+  areas: Record<string, Schema>;
+}
+
+/** Der Inhalt eines Bereichs, geprüft beim Hereinkommen. Die Teile stehen in `vertrag/<Nummer>/bereiche.json`. */
+export type AreaData = {
+  as_of: string;
+  today: string;
+  guide: string;
+  overview: unknown;
+} & Record<string, unknown>;
+
+export interface StoredArea {
+  data: AreaData;
+  updated_at: string;
+}
+
+const held: Record<number, AreaContract> = AREAS;
+const newest = held[Math.max(...Object.keys(held).map(Number))]!;
+
+export const MAX_AREA_BYTES = newest.maximum_bytes;
+
+export function isArea(name: unknown): name is string {
+  return typeof name === "string" && Object.hasOwn(newest.areas, name);
+}
+
+/** Fassung `schema` der Bereiche. Kennt der Server nur neuere, muss die App aktualisiert werden. */
+export function areaSchema(area: string, schema: number): Schema {
+  const contracts = Object.values(held);
+  const found = contracts.find((contract) => contract.schema === schema)?.areas[area];
+  if (found) return found;
+  const oldest = Math.min(...contracts.map((contract) => contract.schema));
+  throw new ApiError(schema < oldest ? "app_outdated" : "invalid_request");
+}
+
+/** Genau die Form des Vertrags, sonst nichts. Beispieldaten sind keine Werte des Nutzers. */
+export function isAreaData(value: unknown, schema: Schema): value is AreaData {
+  return fits(value, schema, hiddenTags(newestContract(), "mcp")) &&
+    (value as { is_demo?: boolean }).is_demo === false;
+}
+
+export async function saveArea(admin: Admin, user_id: string, area: string, data: AreaData): Promise<void> {
+  unwrap(
+    await admin.from("areas").upsert({
+      user_id,
+      area,
+      schema: data.schema as number,
+      as_of: data.as_of,
+      payload: await seal(user_id, area, JSON.stringify(data)),
+      updated_at: new Date().toISOString(),
+    }),
+  );
+}
+
+export async function loadAreas(
+  admin: Admin,
+  userId: string,
+  names: string[],
+): Promise<Map<string, StoredArea>> {
+  const result = await admin.from("areas").select("area, payload, updated_at").eq("user_id", userId).in(
+    "area",
+    names,
+  );
+  const found = new Map<string, StoredArea>();
+  for (const { area, payload, updated_at } of unwrap(result)) {
+    found.set(area, { data: JSON.parse(await open(userId, area, payload)), updated_at });
+  }
+  return found;
+}

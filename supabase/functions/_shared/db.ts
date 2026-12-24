@@ -3,6 +3,13 @@ import { createAdminClient } from "@supabase/server/core";
 import { ApiError } from "./http.ts";
 import type { AccountState, RequestKind, Usage } from "./quota.ts";
 
+export interface ConnectionState {
+  id: string;
+  areas: string[];
+  /** Schalter `mcp` aus oder Konto gesperrt. */
+  paused: boolean;
+}
+
 /** Nur was unsere Functions wirklich ansprechen. Jede Migration ergänzt hier ihre Tabellen. */
 type Database = {
   public: {
@@ -18,6 +25,50 @@ type Database = {
         Update: { last_seen?: string; anthropic_profile?: string | null };
         Relationships: [];
       };
+      areas: {
+        Row: {
+          user_id: string;
+          area: string;
+          as_of: string;
+          schema: number;
+          payload: string;
+          updated_at: string;
+        };
+        Insert: Database["public"]["Tables"]["areas"]["Row"];
+        Update: never;
+        Relationships: [];
+      };
+      connections: {
+        Row: {
+          id: string;
+          user_id: string;
+          client_id: string;
+          name: string;
+          redirect_uri: string;
+          areas: string[];
+          write_areas: string[];
+          created_at: string;
+          last_used: string | null;
+          revoked_at: string | null;
+        };
+        Insert: never;
+        Update: { areas?: string[]; write_areas?: string[]; revoked_at?: string };
+        Relationships: [];
+      };
+      pairings: {
+        Row: {
+          user_id: string;
+          id: string;
+          state: "open" | "claimed" | "confirmed" | "approved" | "used" | "denied";
+          expires_at: string;
+          client_name: string | null;
+          redirect_uri: string | null;
+          reason: string | null;
+        };
+        Insert: never;
+        Update: { state: "denied"; reason: "denied" };
+        Relationships: [];
+      };
     };
     Views: Record<never, never>;
     Functions: {
@@ -27,6 +78,44 @@ type Database = {
         Returns: { ok: true; id: string } | { ok: false; code: string; resets_at?: string };
       };
       finish_request: { Args: { p_id: string; p_usage: Usage }; Returns: undefined };
+      oauth_request: {
+        Args: { p_authorization: string };
+        Returns: { redirect_uri: string } | null;
+      };
+      start_pairing: { Args: { p_user: string; p_code_hash: string }; Returns: string };
+      claim_pairing: {
+        Args: {
+          p_code_hash: string;
+          p_authorization: string;
+          p_address_allowed: boolean;
+          p_number: number;
+          p_poll_hash: string;
+        };
+        /** `claimed` oder ein Fehlercode. */
+        Returns: string;
+      };
+      confirm_pairing: {
+        Args: { p_user: string; p_number: number };
+        Returns: { authorization_id: string } | { code: string };
+      };
+      approve_pairing: {
+        Args: { p_pairing: string; p_areas: string[]; p_write_areas: string[]; p_redirect: string };
+        Returns: boolean;
+      };
+      poll_pairing: {
+        Args: { p_poll_hash: string };
+        Returns:
+          | { state: "approved"; user: string; id: string; redirect: string }
+          | { state: string; reason?: string | null };
+      };
+      stop_sharing: { Args: { p_user: string; p_area?: string }; Returns: undefined };
+      connection_state: {
+        Args: { p_user: string; p_client: string; p_issued: string };
+        Returns: ConnectionState | null;
+      };
+      /** Wartezeit in Sekunden, 0 heißt erlaubt, null getrennt. */
+      count_call: { Args: { p_connection: string }; Returns: number | null };
+      unused_clients: { Args: Record<never, never>; Returns: string[] };
     };
   };
 };

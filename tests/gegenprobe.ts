@@ -1,10 +1,12 @@
 // Nimmt je einen Schutz heraus und verlangt, dass der zugehörige Test rot wird. Danach kommt der Schutz zurück.
+//   deno task gegenprobe            alle
+//   deno task gegenprobe "Wort"     nur Schutzstellen, deren Name das Wort enthält
 import { print } from "../scripts/_werkzeug.ts";
 import { callFunction, sql, until } from "./integration/_hilfe.ts";
 
 interface Probe {
   guard: string;
-  /** Ohne Ordner liegt der Test in tests/integration. */
+  /** Ohne Ordner liegt der Test in tests/integration. `seite/…` bedient einen Browser. */
   file: string;
   test: string;
   remove: () => Promise<unknown>;
@@ -64,6 +66,12 @@ function editFile(
 
 const BEGIN = "intern.begin_request(uuid, text, text, integer, timestamptz)";
 const FINISH = "public.finish_request(uuid, jsonb)";
+const CLAIM = "public.claim_pairing(text, text, boolean, integer, text)";
+const CONFIRM = "public.confirm_pairing(uuid, integer)";
+const STATE = "public.connection_state(uuid, uuid, timestamptz)";
+const AUDIENCE = "intern.set_audience(jsonb)";
+const STOP = "public.stop_sharing(uuid, text)";
+const COUNT = "intern.count_call(uuid, timestamptz)";
 
 const probes: Probe[] = [
   {
@@ -315,7 +323,7 @@ const probes: Probe[] = [
     file: "ki",
     test: "Unerlaubtes wird",
     ...editFile(
-      "ai/results.ts",
+      "_shared/schema.ts",
       "Object.hasOwn(properties, name) && fits",
       "!Object.hasOwn(properties, name) || fits",
     ),
@@ -324,19 +332,21 @@ const probes: Probe[] = [
     guard: "Kennungen haben die Form des Vertrags",
     file: "unit/ki",
     test: "Kennungen: nur",
-    ...editFile("ai/results.ts", 'new RegExp(schema.pattern, "u").test(value) && ', "", { restart: false }),
+    ...editFile("_shared/schema.ts", 'new RegExp(schema.pattern, "u").test(value) && ', "", {
+      restart: false,
+    }),
   },
   {
     guard: "illness und pain gehen nicht an den Assistenten",
     file: "unit/ki",
     test: "Kennungen: nur",
-    ...editFile("ai/results.ts", " && !hidden.has(value)", "", { restart: false }),
+    ...editFile("_shared/schema.ts", " && !hidden.has(value)", "", { restart: false }),
   },
   {
     guard: "Unbekannte Auswahl wird abgelehnt",
     file: "unit/ki",
     test: "Misslungene Aktion",
-    ...editFile("ai/results.ts", "if (schema.enum && !schema.enum.includes(value)) return false;", "", {
+    ...editFile("_shared/schema.ts", "if (schema.enum && !schema.enum.includes(value)) return false;", "", {
       restart: false,
     }),
   },
@@ -350,7 +360,7 @@ const probes: Probe[] = [
     guard: "Länge freier Texte zählt in Codepunkten",
     file: "unit/ki",
     test: "Eigene Namen",
-    ...editFile("ai/results.ts", "[...value].length", "value.length", { restart: false }),
+    ...editFile("_shared/schema.ts", "[...value].length", "value.length", { restart: false }),
   },
   {
     guard: "Jede Aktion hat ihre eigene Form",
@@ -492,10 +502,252 @@ const probes: Probe[] = [
     test: "Fehlerart und Kennung",
     ...editFile("_shared/log.ts", '?? "other"', "?? (value as never)", { restart: false }),
   },
+  {
+    guard: "Vorgang älter als der Code wird abgelehnt",
+    file: "verbinden",
+    test: "Angriff: Link verschickt",
+    ...edit(CLAIM, ["(v_request ->> 'created_at')::timestamptz < v_pairing.started_at", "false"]),
+  },
+  {
+    guard: "Zweites Einlösen beendet den Vorgang",
+    file: "verbinden",
+    test: "Angriff: Code zuerst eingelöst",
+    ...edit(CLAIM, ["where id = v_pairing.id and state in ('claimed', 'confirmed')", "where false"]),
+  },
+  {
+    guard: "Nur Adressen der Liste",
+    file: "verbinden",
+    test: "Angriff: gefälschter Name",
+    ...edit(CLAIM, ["when not p_address_allowed", "when false"]),
+  },
+  {
+    guard: "Abgelaufener Vorgang wird abgelehnt",
+    file: "verbinden",
+    test: "Angriff: altes Browserfenster",
+    ...edit(CLAIM, ["or not (v_request ->> 'is_open')::boolean", ""]),
+  },
+  {
+    guard: "Abgelaufener Code wird abgelehnt",
+    file: "verbinden",
+    test: "Code: falsch",
+    ...edit(CLAIM, ["v_pairing.expires_at <= now()", "false"]),
+  },
+  {
+    guard: "Sperre auf dem Vorgang beim Einlösen",
+    file: "verbinden",
+    test: "Zwei gleichzeitig mit einem Code",
+    ...edit(CLAIM, [
+      "where code_hash = p_code_hash for update;",
+      "where code_hash = p_code_hash; perform pg_sleep(0.2);",
+    ]),
+  },
+  {
+    guard: "Die Zahl muss stimmen",
+    file: "verbinden",
+    test: "Zahl: ein Versuch",
+    ...edit(CONFIRM, ["v_pairing.match is distinct from p_number", "false"]),
+  },
+  {
+    guard: "Nur ein Versuch für die Zahl",
+    file: "verbinden",
+    test: "Zahl: ein Versuch",
+    ...edit(CONFIRM, [
+      "update public.pairings set state = 'denied', reason = 'wrong_number' where id = v_pairing.id;",
+      "",
+    ]),
+  },
+  {
+    guard: "Das Ziel gehört zur geprüften Adresse",
+    file: "verbinden",
+    test: "Erlauben verlangt",
+    ...editFile("connect/pairings.ts", "if (!belongsTo(target, pairing.redirect_uri!)) reject();", ""),
+  },
+  {
+    guard: "Rechte nur aus dem Vertrag",
+    file: "verbinden",
+    test: "Erlauben verlangt",
+    ...editFile("connect/rights.ts", "!areas.every(isArea) || ", ""),
+  },
+  {
+    guard: "Die Adresse gibt es genau einmal",
+    file: "verbinden",
+    test: "Der gedachte Weg",
+    ...edit("public.poll_pairing(text)", ["set state = 'used', redirect = null", "set state = 'approved'"]),
+  },
+  {
+    guard: "Fremde Browser-Seiten werden abgewiesen",
+    file: "verbinden",
+    test: "Angriff: nachgebaute Seite",
+    ...editFile("connect/page.ts", 'req.headers.get("origin") !== page', "false"),
+  },
+  {
+    guard: "Trennen gilt beim nächsten Aufruf",
+    file: "verbinden",
+    test: "Rechte ändern und Trennen",
+    ...edit(STATE, ["and c.revoked_at is null", ""]),
+  },
+  {
+    guard: "Verkleinerte Rechte gelten beim nächsten Aufruf",
+    file: "verbinden",
+    test: "Rechte ändern und Trennen",
+    ...editFile("mcp/mcp.ts", 'access === "area" && areas.includes(area!)', 'access === "area"'),
+  },
+  {
+    guard: "Token von vor der Verbindung gelten nicht",
+    file: "verbinden",
+    test: "Trennen und neu verbinden",
+    ...edit(STATE, ["and date_trunc('second', c.created_at) <= p_issued", ""]),
+  },
+  {
+    guard: "Alte Anmeldungen leben nicht wieder auf",
+    file: "verbinden",
+    test: "Trennen und neu verbinden",
+    ...edit(AUDIENCE, ["and s.created_at > c.created_at - interval '5 seconds'", ""]),
+  },
+  {
+    guard: "Ohne Verbindung kein Token",
+    file: "mcp",
+    test: "Ohne Verbindung oder ohne mcp_url",
+    ...edit(AUDIENCE, ["and c.revoked_at is null", ""]),
+  },
+  {
+    guard: "Das Token einer KI gilt nur für den MCP-Server",
+    file: "mcp",
+    test: "Nur ein Token dieser KI",
+    ...editFile("_shared/auth.ts", "    audience,\n", ""),
+  },
+  {
+    guard: "Trennen geht bei ausgeschaltetem Zugang",
+    file: "verbinden",
+    test: "Schalter mcp aus",
+    ...editFile(
+      "connect/connections.ts",
+      "{ admin, userId }: AppCaller, id: string): Promise<Response> {\n  const { error }",
+      '{ admin, userId, account }: AppCaller, id: string): Promise<Response> {\n  if (!account.features.mcp_read) throw new ApiError("mcp_off");\n  const { error }',
+    ),
+  },
+  {
+    guard: "Löschen geht bei ausgeschaltetem Abgleich",
+    file: "sync",
+    test: "Schalter aus oder Konto gesperrt",
+    ...editFile(
+      "sync/sync.ts",
+      'if (req.method === "PUT") await',
+      'if (!caller.account.features.sync) throw new ApiError("sync_off");\n  if (req.method === "PUT") await',
+    ),
+  },
+  {
+    guard: "Freigabe beendet nimmt auch die Rechte",
+    file: "sync",
+    test: "Freigabe eines Bereichs beendet",
+    ...edit(STOP, ["set areas = array_remove(areas, p_area)", "set areas = areas"]),
+  },
+  {
+    guard: "Übertragung beendet trennt alle",
+    file: "sync",
+    test: "DELETE /sync löscht alles",
+    ...edit(STOP, ["set revoked_at = now()", "set revoked_at = null"]),
+  },
+  {
+    guard: "Werte liegen verschlüsselt",
+    file: "sync",
+    test: "In der Datenbank steht",
+    ...editFile(
+      "_shared/crypto.ts",
+      "toHex(new Uint8Array(sealed))",
+      "toHex(new TextEncoder().encode(text || String(sealed)))",
+    ),
+  },
+  {
+    guard: "Eine Zeile lässt sich nur an ihrem Platz öffnen",
+    file: "unit/lesen",
+    test: "Verschlüsselung",
+    ...editFile("_shared/crypto.ts", "`${userId}|${place}`", '""', { restart: false }),
+  },
+  {
+    guard: "Fremde Felder werden nicht angenommen",
+    file: "sync",
+    test: "Labor, Zyklus",
+    ...editFile(
+      "_shared/schema.ts",
+      "Object.hasOwn(properties, name) && fits",
+      "!Object.hasOwn(properties, name) || fits",
+    ),
+  },
+  {
+    guard: "Beispieldaten werden nicht angenommen",
+    file: "sync",
+    test: "Rahmen, Beispieldaten",
+    ...editFile("_shared/areas.ts", ".is_demo === false", ".is_demo !== undefined"),
+  },
+  {
+    guard: "Die Übersicht zeigt nur Freigegebenes",
+    file: "mcp",
+    test: "Nicht freigegeben",
+    ...editFile("mcp/mcp.ts", "area ? [area] : connection.areas", 'area ? [area] : ["sleep", "load"]'),
+  },
+  {
+    guard: "Pause gilt für jede KI",
+    file: "mcp",
+    test: "Pause: Meldung",
+    ...editFile("mcp/mcp.ts", "if (connection.paused)", "if (connection.paused === null)"),
+  },
+  {
+    guard: "Höchstens 60 Aufrufe in der Minute",
+    file: "mcp",
+    test: "Grenzen je Verbindung",
+    ...edit(COUNT, ["v_connection.minute_calls >= 60", "false"]),
+  },
+  {
+    guard: "Höchstens 1000 Aufrufe am Tag",
+    file: "mcp",
+    test: "Grenzen je Verbindung",
+    ...edit(COUNT, ["v_connection.day_calls >= 1000", "false"]),
+  },
+  {
+    guard: "Alte Werte löscht der Nachtlauf",
+    file: "verbinden",
+    test: "Nachtlauf: alte Werte",
+    ...edit("intern.nightly(timestamptz)", [
+      "delete from public.areas where",
+      "delete from public.areas where false and",
+    ]),
+  },
+  {
+    guard: "Verbundene Programme bleiben beim Aufräumen",
+    file: "verbinden",
+    test: "Aufräumen",
+    ...edit("public.unused_clients()", [
+      "and not exists (select from public.connections where client_id = c.id)",
+      "",
+    ]),
+  },
+  {
+    guard: "Das Profil bei Anthropic wird mit dem Konto gelöscht",
+    file: "profil",
+    test: "Konto gelöscht",
+    ...editFile("account/account.ts", "if (profile) inBackground", 'if (profile === "") inBackground'),
+  },
+  {
+    guard: "Steuerzeichen in fremden Texten fallen weg",
+    file: "unit/lesen",
+    test: "Fremder Text",
+    ...editFile("mcp/filter.ts", "withoutControls(value) : value", "value : value", { restart: false }),
+  },
+  {
+    guard: "Die Seite springt nur zu erlaubten Adressen",
+    file: "seite/seite",
+    test: "Fremdes Ziel",
+    ...editFile("../../seite/verbinden/verbinden.js", "if (!isAllowedTarget(target))", 'if (target === "")', {
+      restart: false,
+    }),
+  },
 ];
 
-let failed = false;
-for (const { guard, file, test, remove, restore } of probes) {
+const [word = ""] = Deno.args;
+const chosen = probes.filter(({ guard }) => guard.includes(word));
+let failed = chosen.length === 0;
+for (const { guard, file, test, remove, restore } of chosen) {
   await remove();
   let text: string;
   let success: boolean;
@@ -503,10 +755,9 @@ for (const { guard, file, test, remove, restore } of probes) {
     const result = await new Deno.Command(Deno.execPath(), {
       args: [
         "test",
-        "--allow-env",
-        "--allow-net",
-        "--allow-read",
-        "--allow-write=.geheim.lokal",
+        ...file.startsWith("seite/")
+          ? ["--allow-all"]
+          : ["--allow-env", "--allow-net", "--allow-read", "--allow-write=.geheim.lokal"],
         "--env-file=.env.lokal",
         "--filter",
         test,

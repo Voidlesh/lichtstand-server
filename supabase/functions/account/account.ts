@@ -3,7 +3,7 @@ import { requireApp } from "../_shared/auth.ts";
 import { inBackground } from "../_shared/background.ts";
 import type { Admin } from "../_shared/db.ts";
 import { ApiError } from "../_shared/http.ts";
-import { ensureProfile } from "../_shared/profile.ts";
+import { attributionOf, deleteProfile, ensureProfile } from "../_shared/profile.ts";
 
 export async function account(req: Request): Promise<Response> {
   if (!/^\/account\/?$/.test(new URL(req.url).pathname)) throw new ApiError("not_found");
@@ -23,8 +23,11 @@ export async function account(req: Request): Promise<Response> {
 
 /** Alles Weitere hängt mit `on delete cascade` an auth.users, Kostenzeilen verlieren nur den Bezug. */
 async function deleteAccount(admin: Admin, userId: string): Promise<void> {
+  // Das Löschen hängt nicht davon ab, ob das Profil lesbar ist.
+  const profile = await attributionOf(admin, userId).then((found) => found.profile, () => null);
   const { error } = await admin.auth.admin.deleteUser(userId);
   if (error && error.status !== 404) throw new ApiError("internal");
+  if (profile) inBackground(deleteProfile(profile, userId));
 }
 
 /** Höchstens ein Schreiben am Tag. Der Nachtlauf löscht Konten nach 180 Tagen ohne Kontakt. */
