@@ -1,5 +1,6 @@
 // Lässt aus der App nur durch, was der Vertrag beschreibt. Zyklus, Laborwerte, Blutzucker und Blutdruck haben
 // dort kein Feld. `illness` und `pain` sind nur für die eigene KI lesbar (`readable_by`).
+// `contracts` sind alle gehaltenen Fassungen: Nach einem Update der App stehen im Verlauf noch Ergebnisse in alter Form.
 import { type Contract, hiddenTags } from "../_shared/catalog.ts";
 import { fits, type Schema } from "../_shared/schema.ts";
 
@@ -16,26 +17,30 @@ function parsed(text: string): unknown {
 }
 
 /** Ergebnis eines Werkzeugs: die Antwort genau dieser Aktion oder die Meldung, warum sie nicht ging. */
-export function isAllowedResult(content: string, action: string, contract: Contract): boolean {
+export function isAllowedResult(content: string, action: string, contracts: Contract[]): boolean {
   const value = parsed(content);
-  const hidden = hiddenTags(contract, "assistant");
-  return [resultOf(action, contract), contract.aktionen.failure as unknown as Schema]
-    .some((schema) => schema !== undefined && fits(value, schema, hidden));
+  return contracts.some((contract) =>
+    [resultOf(action, contract), contract.aktionen.failure as unknown as Schema]
+      .some((schema) => schema !== undefined && fits(value, schema, hiddenTags(contract, "assistant")))
+  );
+}
+
+function isOverview(value: unknown, contract: Contract): boolean {
+  const schema = resultOf("get_overview", contract);
+  return schema !== undefined && fits(value, schema, hiddenTags(contract, "assistant"));
 }
 
 /**
  * Textblock der App vor der ersten Frage. JSON darin, als ganzer Block oder in einer Zeile, muss die Übersicht
  * sein. JSON ohne Feldnamen („[1]“ in einer Notiz) ist nur Text.
  */
-export function isAllowedContext(text: string, contract: Contract): boolean {
-  const overview = resultOf("get_overview", contract);
-  const hidden = hiddenTags(contract, "assistant");
+export function isAllowedContext(text: string, contracts: Contract[]): boolean {
   return [text, ...text.split("\n")].every((part) =>
     ["{}", "[]"].every(([open, close]) => {
       const json = part.slice(part.indexOf(open!), part.lastIndexOf(close!) + 1);
       if (!/"\s*:/.test(json)) return true;
       const value = parsed(json);
-      return value === undefined || (overview !== undefined && fits(value, overview, hidden));
+      return value === undefined || contracts.some((contract) => isOverview(value, contract));
     })
   );
 }

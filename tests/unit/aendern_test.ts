@@ -14,9 +14,10 @@ import { toolsFor } from "../../supabase/functions/mcp/mcp.ts";
 import { AREAS } from "../../vertrag/bereiche.ts";
 
 const contract = newestContract();
+const NUMBER = contract.aktionen.contract;
 const ALL = Object.keys(AREAS[1].areas);
 const { calls } = JSON.parse(
-  Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/aufrufe.json", import.meta.url)),
+  Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/aufrufe.json`, import.meta.url)),
 ) as { calls: { name: string; input: Json; valid: boolean }[] };
 const schemaOf = (name: string) =>
   contract.aktionen.actions.find(({ id }) => id === name)!.schema as unknown as Schema;
@@ -66,6 +67,9 @@ Deno.test("Werkzeuge: Schreibrecht je Bereich, ohne eines gibt es keine Spur dav
       kind === "write" || access === "own_changes"
     ).map(({ id }) => id);
   assertEquals(tools([]), []);
+  // Diagramm und Gedächtnis gehören dem Assistenten in der App, auch mit allen Rechten.
+  const all = toolsFor({ areas: ALL, write_areas: ALL }, contract).map(({ id }) => id);
+  for (const id of ["show_chart", "remember", "forget"]) assertFalse(all.includes(id), id);
   assertEquals(new Set(tools(["journal"])), new Set(["get_changes", "set_journal_entry", "undo_change"]));
   assertEquals(
     new Set(tools(["nutrition"])),
@@ -110,14 +114,14 @@ Deno.test("Gleiche Angaben in anderer Reihenfolge sind dieselbe Änderung, ander
 Deno.test("Assistent: Der Hinweis auf ein doppeltes Training ist erlaubt, sonst nichts Neues", () => {
   const result = { summary: "Laufen, 45 Min. nachgetragen", change_id: "0a1b2c3d" };
   const allowed = (change: Json) =>
-    isAllowedResult(JSON.stringify({ ...result, ...change }), "log_workout", contract);
+    isAllowedResult(JSON.stringify({ ...result, ...change }), "log_workout", [contract]);
   assert(allowed({ hint: "Zu dieser Zeit gab es schon ein Training." }));
   assertFalse(allowed({ hints: "x" }));
 });
 
 Deno.test("Biologisches Alter: ohne Journal nur bekannte Einflüsse, die nicht daraus stammen", () => {
   const data = JSON.parse(
-    Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/bereich-body.json", import.meta.url)),
+    Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/bereich-body.json`, import.meta.url)),
   ) as AreaData;
   data.markers = ["Schlafdauer", "Alkohol", "Rauchen", "alkohol ", "Zigaretten", "VO₂max"].map((name) => ({
     name,
@@ -270,7 +274,7 @@ Deno.test("Grenzen: Aufbewahrung und Hinweise an die KI passen zum Vertrag", () 
   assertEquals(Number(days), limits.undo_days);
 
   const data = JSON.parse(
-    Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/bereich-journal.json", import.meta.url)),
+    Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/bereich-journal.json`, import.meta.url)),
   ) as AreaData;
   const area: StoredArea = { data, updated_at: data.as_of, journal_ended: false };
   const { guide } = JSON.parse(
