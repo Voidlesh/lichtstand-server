@@ -14,11 +14,13 @@ cp -r tests/functions/buchung supabase/functions/
 printf '\n[functions.buchung]\nverify_jwt = false\n' >> supabase/config.toml
 # Im Container heißt der Server http://kong:8000, im Token steht die äußere Adresse.
 # Anthropic spielt tests/nachgestellt/anthropic.ts, erreichbar über den Rechner außerhalb des Containers.
-cat > supabase/functions/.env <<'EOF'
+cat > supabase/functions/.env <<EOF
 AUTH_ISSUER=http://127.0.0.1:54321/auth/v1
 ANTHROPIC_BASE_URL=http://host.docker.internal:8787
 ANTHROPIC_API_KEY=GEHEIM-api-schluessel
 AI_TIME_LIMIT_MS=4000
+DATA_KEY=$(openssl rand -base64 32)
+PAGE_ORIGIN=http://127.0.0.1:3000
 EOF
 
 supabase start

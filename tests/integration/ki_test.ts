@@ -168,6 +168,8 @@ testAi("Fünf Störungen (500) kosten nichts, nach 504 bleibt die Reservierung",
     // Gebucht wird nach der Antwort. Mit zwei offenen Anfragen käme sonst "busy".
     if (i < 5) await booked(...Array(i + 1).fill(["done", 0]));
   }
+  // Kurz warten: Direkt nach der Antwort wäre die Zeile auch dann noch offen, wenn gleich gebucht wird.
+  await new Promise((resolve) => setTimeout(resolve, 700));
   await booked(...Array(5).fill(["done", 0]), ["open", RESERVED]);
 });
 

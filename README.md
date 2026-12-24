@@ -5,12 +5,15 @@ Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die
 ## Was er heute tut
 
 - **Konto:** Ein anonymes Konto je iPhone, nur mit Einladungscode. Der Hook prüft den Code, ein Trigger zieht ihn ab und ist die zweite Sperre, falls der Hook am echten Projekt nicht eingeschaltet ist.
-- **`GET /functions/v1/account`:** Umfang, Verbrauch der Woche, nächster Neustart, übrige Fotos.
+- **`GET /functions/v1/account`:** Umfang, Verbrauch der Woche, nächster Neustart, übrige Fotos, Freigabe-Nummer je Bereich.
 - **`DELETE /functions/v1/account`:** Löscht das Konto. In unseren Tabellen bleiben nur die Kostenzeilen, ohne Bezug zur Person, höchstens 90 Tage. Supabase Auth notiert die Löschung mit der vollen Kennung des Kontos, in `auth.audit_log_entries` (der Nachtlauf löscht das nach 7 Tagen, Handprüfung 5 schaltet es ab) und im eigenen Protokoll, so lange Supabase es aufbewahrt.
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
-- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage und Einträge im Auth-Protokoll älter als 7 Tage löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
+- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage, Einträge im Auth-Protokoll älter als 7 Tage, seit 30 Tagen nicht erneuerte Bereiche, alte Codes und vor 30 Tagen getrennte Verbindungen löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
 - **`POST /functions/v1/ai`:** Gespräch (`chat`) und Essensschätzung (`meal`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
-- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), löscht der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen.
+- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), vergisst der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen. Verschwindet ein Konto, egal ob über die App, den Nachtlauf oder `konto-loeschen.ts`, merkt ein Trigger die Kennung in `deleted_profiles` vor. Jeder Aufruf von `account` löscht nebenher bis zu fünf davon bei Anthropic. Was scheitert, steht als `profile_not_deleted` im Protokoll und kommt nach einer Stunde wieder dran.
+- **`/functions/v1/sync`:** Das iPhone überträgt Bereiche, die der Nutzer für seine eigene KI freigibt (`PUT /sync/areas/<Bereich>`, immer ganz). Angenommen wird nur die Form aus dem Vertrag. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld und ergeben 400. Gespeichert wird verschlüsselt (AES-256-GCM, je Konto ein eigener Schlüssel aus `DATA_KEY`). Das schützt Datenbank und Sicherungen; der Server selbst kann die Werte lesen, sonst könnte er der KI nicht antworten. `DELETE /sync/areas/<Bereich>` löscht einen Bereich und nimmt ihn allen Verbindungen, `DELETE /sync` löscht alles und trennt alle. Jedes `PUT` trägt die Freigabe-Nummer des Bereichs (`sharing`, aus `GET /account`). Beide `DELETE` erhöhen sie, mit einer alten Nummer kommt 409 `sharing_stopped`. So ist egal, wie lange eine Anfrage unterwegs war.
+- **`/functions/v1/connect`:** verbindet eine KI, ändert ihre Rechte, trennt sie. Ablauf unten.
+- **`/functions/v1/mcp`:** der Zugang für die verbundene KI, bisher nur lesend. Sie sieht nur Werkzeuge ihrer Bereiche. Höchstens 60 Aufrufe je Minute und 1000 am Tag. Die Hinweise an die KI (`guide`) schreibt der Server, Text der App an dieser Stelle verwirft er. `partial_day` nennt den Tag, der beim Übertragen noch lief, wenn er in der Antwort steht.
 
 Was eine Anfrage an die KI kostet:
 
@@ -29,6 +32,33 @@ Fotos je Tag zählen nach der letzten Antwort im Verlauf. Wer die App umbaut, ka
 Fehler sehen überall so aus: `{"type":"error","code":"quota_used","resets_at":"…"}`. Alle Codes stehen in [http.ts](supabase/functions/_shared/http.ts). Ein abgelaufenes Token ergibt 401 wie ein falsches: Die App erneuert dann zuerst ihr Token und verwirft ihr Konto nie allein wegen 401.
 
 Jeder Strom, der nicht abreißt, endet mit `event: lichtstand`: `done` mit Fassung und Kontingent oder derselbe Fehler wie oben.
+
+## Eigene KI verbinden
+
+1. Zuerst der Code: Die App holt ihn (`POST /connect/pairings`, 10 Minuten gültig) und zeigt ihn.
+2. Erst danach startet der Nutzer die Verbindung in Claude oder ChatGPT, sonst kommt `started_before`. Supabase Auth öffnet unsere Seite ([seite/](seite)), dort gibt er den Code ein.
+3. Die Seite zeigt eine Zahl von 10 bis 99. Er tippt sie in der App ein, ein Versuch. Erst dann bekommt die App die Kennung des Vorgangs.
+4. Er wählt in der App die Bereiche und erlaubt. Die App stimmt mit ihrem eigenen Token bei Supabase Auth zu und gibt die Adresse zum Zurückspringen an `POST /connect/approve`. Nur das Fenster mit der Zahl bekommt sie, 60 Sekunden lang, auch mehrmals, falls eine Antwort verloren geht.
+
+Die Zustimmung gibt es also nur auf dem iPhone. Ein Token für die KI stellt der Hook `intern.set_audience` nur aus, solange die Verbindung besteht, und es gilt nur für `mcp`. Trennen, Rechte verkleinern und Löschen wirken beim nächsten Aufruf und gehen auch mit ausgeschaltetem Zugang oder gesperrtem Konto.
+
+| Angriff | Was passiert | Was bleibt |
+|---|---|---|
+| Jemand schickt dir den Link seiner Verbindung | Älter als dein Code: `started_before`, der Code ist verbraucht. Beginnt er live danach: Der Rücksprung landet in deinem Browser, `poll` hat nur dein Fenster | Claude und ChatGPT müssen einen fremden `state` ablehnen, Handprüfung 18 |
+| Jemand löst deinen Code zuerst ein | Die App verlangt eine Zahl, die auf deiner Seite nicht steht. Löst du danach selbst ein: `used_twice`, beide raus | Raten: 1 von 90, ein Versuch. Wer dir die Zahl live nennt, kommt durch, dagegen steht der Warnsatz |
+| Gefälschter Name „Claude“ | Nur ganze Adressen der Liste ([redirects.ts](supabase/functions/_shared/redirects.ts)). Welcher Dienst es ist, sagt die Adresse, der Name steht als eigene Angabe daneben | Ein fremdes Programm auf dem eigenen Computer kann `localhost` benutzen |
+| Altes Browserfenster | Vorgang abgelaufen oder älter als der Code: abgelehnt. `poll` gilt nur 60 Sekunden nach „Erlauben“ und nur in diesem Fenster, die Seite steht nicht im Verlauf | – |
+| Nachgebaute Seite | Ein Aufruf aus dem Browser einer fremden Seite wird abgelehnt | Reicht ihr Server Code und Zahl weiter, ist das nicht zu erkennen. Deshalb zeigt die App: „Die Zahl muss auf `<Adresse>` stehen.“ |
+
+Was die App dabei beachten muss:
+
+- **Reihenfolge zeigen:** erst den Code holen, dann die Verbindung in der KI starten. Neben der Zahl stehen die Adresse der Seite und der Name der KI.
+- **Freigabe-Nummer:** Beginnt der Nutzer eine Freigabe, holt die App `sharing` mit `GET /account`, merkt sich die Zahl je Bereich und schickt sie bei jedem `PUT` mit. Nach 409 `sharing_stopped` nicht mit einer neuen Zahl wiederholen: Die holt sie erst, wenn der Nutzer wieder freigibt.
+- **Nach dem Trennen und nach `DELETE /sync`** für jede Verbindung die Zustimmung widerrufen (`DELETE /auth/v1/user/oauth/grants?client_id=…`). Ohne Verbindung gibt es auch so kein Token. Beim Erneuern bekommt die KI 403 `not_connected`, nach dem Widerruf 400 `refresh_token_not_found`. Das übliche `invalid_grant` kann der Hook nicht liefern (probiert: Supabase übernimmt nur Status und Text), manche KI meldet deshalb nur einen allgemeinen Fehler.
+- **Doppelte Verbindungen:** Claude meldet sich beim neuen Verbinden als neues Programm an, die alte Verbindung bleibt gültig. Die App sollte anbieten, sie zu trennen.
+- **Journal:** Wer nur das Journal freigibt, gibt über `insights` auch dessen Wirkung auf HRV und Schlaf frei.
+
+Programme, die nie verbunden waren, löscht der Server nach 90 Tagen, früher verbundene 180 Tage nach dem letzten Trennen.
 
 ## Vertrag mit der App
 
@@ -49,6 +79,7 @@ Alles läuft in GitHub Actions bei jedem PR ([ci.yml](.github/workflows/ci.yml))
 deno task pruefen && deno task unit      # ohne Docker
 scripts/lokal.sh --wegwerf               # startet den Stapel, ändert config.toml: eigene Kopie des Repos nehmen
 deno task integration
+deno task browser && deno task seite     # Seite in Chromium. BILDER=<Ordner> legt Bilder aller Zustände ab
 deno task gegenprobe                     # nimmt je einen Schutz heraus, der Test muss rot werden
 scripts/protokolle.sh                    # keine Codes, Token, Schlüssel oder Inhalte in den Protokollen
 ```
@@ -57,15 +88,19 @@ Kein Test ruft die echte KI auf. Anthropic spielt [tests/nachgestellt/anthropic.
 
 ## Betreiben
 
-Secrets der Functions: `ANTHROPIC_API_KEY`. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
+Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`) und `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
 
 Mit `SUPABASE_URL` und `SUPABASE_SECRET_KEY` in der Umgebung:
 
 ```bash
 deno run -EN scripts/einladung.ts alle            # Code für eine Person, 14 Tage gültig
 deno run -EN scripts/schalter.ts ai off           # KI aus, wirkt bei der nächsten Anfrage
+deno run -EN scripts/schalter.ts mcp off          # eigene KIs aus: Meldung „macht gerade Pause“, Trennen geht weiter
+deno run -EN scripts/schalter.ts mcp_url https://<Projekt>.supabase.co/functions/v1/mcp   # einmal, ohne bekommt keine KI ein Token
 deno run -EN scripts/konto-loeschen.ts            # Konten zeigen, mit Kennung löschen
 ```
+
+Die Seite zum Verbinden ist statisch und braucht kein Framework. `deno run -RW scripts/seite.ts https://<Projekt>.supabase.co <Ordner>` setzt die Adresse des Servers ein, der Ordner wird bei Vercel veröffentlicht. `site_url` in Supabase Auth ist der Ursprung der Seite, der Pfad `/verbinden` steht in [config.toml](supabase/config.toml).
 
 ## Am echten Projekt von Hand prüfen
 
@@ -82,13 +117,20 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 9. `select * from cron.job` zeigt `nachtlauf`, am Tag danach steht in `cron.job_run_details` ein Erfolg.
 10. Preise in `intern.prices` und `intern.long_prices` gegen die [Preisliste](https://platform.claude.com/docs/en/about-claude/pricing) lesen.
 
-11. Beide Functions lassen sich veröffentlichen, und `ai` findet `chat.md`: Eine Frage wird beantwortet.
+11. Alle Functions lassen sich veröffentlichen, und `ai` findet `chat.md`: Eine Frage wird beantwortet.
 12. In der Claude Console ist eine eigene Monatsgrenze gesetzt. Ihr Fehler hat keinen Code, der Server erkennt ihn am Text der Anleitung ([anthropic.ts](supabase/functions/_shared/anthropic.ts)).
 13. Nach dem ersten `GET /account` steht in `accounts.anthropic_profile` eine Kennung. Laut [Anleitung](https://platform.claude.com/docs/en/manage-claude/user-profiles/attribute-requests) braucht das Anlegen einen Zugang über Workload Identity Federation oder OAuth mit `workspace:developer`. Mit einem gewöhnlichen API-Schlüssel bleibt das Feld vielleicht leer: Der Assistent geht dann trotzdem, und Anthropic kann ein Konto nur noch an der zufälligen Kennung in `metadata.user_id` unterscheiden.
-14. Mit echtem Schlüssel, nur mit Levis OK und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
+14. Mit echtem Schlüssel, nur mit Zustimmung des Betreibers und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
+15. OAuth-Server an, Anmeldung neuer Programme (Dynamic Client Registration) an, `site_url` und Pfad `/verbinden` stimmen. Hook „Custom Access Token“ zeigt auf `intern.set_audience`, Schalter `mcp_url` steht.
+16. Die Datenbankrolle darf `auth.oauth_authorizations` und `auth.oauth_clients` lesen: Ein Code lässt sich auf der Seite einlösen. Lokal geht es.
+17. Ganzer Weg mit dem MCP Inspector, Claude im Web, Claude Code und ChatGPT im Web. ChatGPT öffnet die Anmeldung in einem eigenen Fenster und muss danach selbst „verbunden“ zeigen. Die Adressen zum Zurückspringen in `redirects.ts` stimmen noch.
+18. Verbindung in Claude starten, den Link in einem Browser ohne diese Anmeldung zu Ende bringen: Das muss scheitern. Dasselbe mit ChatGPT.
+19. Token einer KI an `/auth/v1`: `PUT /user`, `/logout`, `/user/oauth/grants` und `consent` ergeben 403.
+20. `POST /connect/claim` mit fremdem `Origin`: Die Antwort trägt `access-control-allow-origin` nur mit unserer Seite. Lokal überschreibt das Gateway die Kopfzeile mit `*`.
+21. Die Functions laufen in `eu-central-1` (`x-sb-edge-region` in der Antwort), sonst `forceFunctionRegion=eu-central-1` an die Adresse hängen. Vorsicht: Claude verlangt, dass `resource` genau der eingegebenen Adresse entspricht ([Anleitung](https://claude.com/docs/connectors/building/authentication)). Mit dem Zusatz passen `resource` und `aud` nicht mehr, dann muss auch `mcp_url` dazu passen, und der ganze Weg ist neu zu prüfen.
 
 Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.
 
 ## Was noch fehlt
 
-Abgleich und lesender Zugang für die eigene KI samt Freigabeseite (S3), Ändern über die eigene KI (S4), danach Verlauf, Check-ins, Kalender und Recherche (S5 bis S8). `GET /account` meldet `sync` und `mcp_…` schon als an, die Functions dazu kommen mit S3. Veröffentlichen per GitHub Action aus `main` kommt mit dem echten Projekt.
+Ändern über die eigene KI (S4), danach Verlauf, Check-ins, Kalender und Recherche (S5 bis S8). `GET /account` meldet `mcp_write` schon als an, ändern kann die KI erst mit S4. `search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` kommt mit dem echten Projekt.

@@ -1,9 +1,10 @@
 // GET /account zeigt Umfang und Verbrauch, DELETE /account löscht das Konto.
+import { sharingNumbers } from "../_shared/areas.ts";
 import { requireApp } from "../_shared/auth.ts";
 import { inBackground } from "../_shared/background.ts";
 import type { Admin } from "../_shared/db.ts";
 import { ApiError } from "../_shared/http.ts";
-import { ensureProfile } from "../_shared/profile.ts";
+import { deleteProfiles, ensureProfile } from "../_shared/profile.ts";
 
 export async function account(req: Request): Promise<Response> {
   if (!/^\/account\/?$/.test(new URL(req.url).pathname)) throw new ApiError("not_found");
@@ -17,14 +18,18 @@ export async function account(req: Request): Promise<Response> {
   if (account.blocked) throw new ApiError("blocked");
   await touch(admin, userId);
   inBackground(ensureProfile(admin, userId));
+  inBackground(deleteProfiles(admin));
   const { features, models, quota, photos_left } = account;
-  return Response.json({ features, models, quota, photos_left });
+  const sharing = await sharingNumbers(admin, userId);
+  return Response.json({ features, models, quota, photos_left, sharing });
 }
 
 /** Alles Weitere hängt mit `on delete cascade` an auth.users, Kostenzeilen verlieren nur den Bezug. */
 async function deleteAccount(admin: Admin, userId: string): Promise<void> {
   const { error } = await admin.auth.admin.deleteUser(userId);
   if (error && error.status !== 404) throw new ApiError("internal");
+  // Ein Trigger hat das Profil bei Anthropic vorgemerkt.
+  inBackground(deleteProfiles(admin));
 }
 
 /** Höchstens ein Schreiben am Tag. Der Nachtlauf löscht Konten nach 180 Tagen ohne Kontakt. */

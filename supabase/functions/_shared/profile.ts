@@ -23,10 +23,12 @@ export async function ensureProfile(admin: Admin, userId: string): Promise<void>
   try {
     if ((await attributionOf(admin, userId)).profile) return;
     const { id } = await anthropicClient().userProfiles.create({}, { timeout: 10_000 });
-    unwrap(
+    const kept = unwrap(
       await admin.from("accounts").update({ anthropic_profile: id })
-        .eq("user_id", userId).is("anthropic_profile", null),
+        .eq("user_id", userId).is("anthropic_profile", null).select("user_id"),
     );
+    // Konto inzwischen gelöscht, oder ein zweiter Aufruf war schneller.
+    if (kept.length === 0) unwrap(await admin.from("deleted_profiles").insert({ profile: id }));
   } catch {
     log("profile_missing", { user: userId });
   }
@@ -55,4 +57,26 @@ export async function forgetUnknownProfile(
       .eq("user_id", userId).eq("anthropic_profile", profile),
   );
   return true;
+}
+
+/**
+ * Löscht Profile, deren Konto weg ist. Läuft bei jedem Aufruf von `account` nebenher, deshalb braucht es dafür keinen
+ * eigenen Dienst. Was scheitert, bleibt vorgemerkt. Anthropic behält Aufzeichnungen zur Sicherheit.
+ */
+export async function deleteProfiles(admin: Admin): Promise<void> {
+  try {
+    for (const profile of unwrap(await admin.rpc("profiles_to_delete", {}))) {
+      try {
+        await anthropicClient().userProfiles.delete(profile, {}, { timeout: 10_000 });
+      } catch (caught) {
+        if (!isNotFound(caught)) {
+          log("profile_not_deleted");
+          continue;
+        }
+      }
+      unwrap(await admin.from("deleted_profiles").delete().eq("profile", profile));
+    }
+  } catch {
+    log("profile_not_deleted");
+  }
 }

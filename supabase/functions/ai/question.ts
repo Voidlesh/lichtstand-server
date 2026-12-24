@@ -1,6 +1,7 @@
 // Liest und prüft, was die App schickt. Was hier durchgeht, wird unverändert weitergereicht.
 import type Anthropic from "@anthropic-ai/sdk";
 import { MODELS } from "../_shared/anthropic.ts";
+import { fields, type Json, readJson, reject, text } from "../_shared/body.ts";
 import { assistantTools, type Contract, contractOf } from "../_shared/catalog.ts";
 import { ApiError } from "../_shared/http.ts";
 import { isPhoto } from "./photo.ts";
@@ -24,50 +25,12 @@ export interface Question {
   textBytes: number;
 }
 
-type Json = Record<string, unknown>;
-
-function reject(): never {
-  throw new ApiError("invalid_request");
-}
-
-function fields(value: unknown, required: string[], optional: string[] = []): Json {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) reject();
-  const keys = Object.keys(value);
-  if (!required.every((key) => keys.includes(key))) reject();
-  if (!keys.every((key) => required.includes(key) || optional.includes(key))) reject();
-  return value as Json;
-}
-
-function text(value: unknown): string {
-  return typeof value === "string" ? value : reject();
-}
-
 function list(value: unknown): unknown[] {
   return Array.isArray(value) && value.length > 0 ? value : reject();
 }
 
 export async function readQuestion(req: Request): Promise<Question> {
-  const body = await readBody(req);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    reject();
-  }
-  return checkQuestion(parsed);
-}
-
-async function readBody(req: Request): Promise<string> {
-  if (Number(req.headers.get("content-length")) > MAX_BYTES) throw new ApiError("conversation_too_long");
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let body = "";
-  for await (const chunk of req.body ?? []) {
-    bytes += chunk.length;
-    if (bytes > MAX_BYTES) throw new ApiError("conversation_too_long");
-    body += decoder.decode(chunk, { stream: true });
-  }
-  return body + decoder.decode();
+  return checkQuestion(await readJson(req, MAX_BYTES, "conversation_too_long"));
 }
 
 export function checkQuestion(value: unknown, pickContract = contractOf): Question {

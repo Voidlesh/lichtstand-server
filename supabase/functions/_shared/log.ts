@@ -7,6 +7,8 @@ type LogEvent =
   | "answer"
   | "anthropic_error"
   | "profile_missing"
+  | "profile_not_deleted"
+  | "clients_not_deleted"
   | "finish_failed"
   | "usage_missing";
 

@@ -1,19 +1,23 @@
 // Über die offene Schnittstelle erreicht niemand Tabellen oder Funktionen. Neue sind automatisch dabei.
 import { assert, assertEquals } from "@std/assert";
 import { API, invite, newSession, PUBLISHABLE, SONNET, sql, test, usesLeft } from "./_hilfe.ts";
+import { App, connectAi } from "./_verbinden.ts";
 
 /** Postgres: kein Recht. Jeder andere Fehler hieße, dass der Test am Recht vorbeiging. */
 const DENIED = "42501";
 
 async function callers(): Promise<Record<string, HeadersInit>> {
-  const { token } = await newSession();
+  const app = await App.signedIn();
+  const { token: aiToken } = await connectAi(app);
+  const signedIn = (token: string) => ({
+    apikey: PUBLISHABLE,
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+  });
   return {
     "publishable Key": { apikey: PUBLISHABLE, "content-type": "application/json" },
-    "App-Token": {
-      apikey: PUBLISHABLE,
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
+    "App-Token": signedIn(app.session.token),
+    "Token einer KI": signedIn(aiToken),
   };
 }
 
@@ -71,6 +75,23 @@ test("Jede Funktion in public lehnt den Aufruf ab, nichts wird gebucht", async (
     p_images: 0,
     p_id: crypto.randomUUID(),
     p_usage: { input: 1, cache_write: 0, cache_read: 0, output: 1 },
+    p_code_hash: "x",
+    p_authorization: "x",
+    p_address_allowed: true,
+    p_number: 10,
+    p_poll_hash: "x",
+    p_pairing: crypto.randomUUID(),
+    p_areas: ["sleep"],
+    p_write_areas: [],
+    p_redirect: "",
+    p_area: "sleep",
+    p_client: crypto.randomUUID(),
+    p_sharing: 1,
+    p_schema: 1,
+    p_as_of: new Date().toISOString(),
+    p_payload: "",
+    p_issued: new Date().toISOString(),
+    p_connection: crypto.randomUUID(),
     event: { user: { user_metadata: { invite: code } } },
   };
   const functions = await sql`

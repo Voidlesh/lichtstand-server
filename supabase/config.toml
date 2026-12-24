@@ -34,7 +34,7 @@ enabled = false
 
 [auth]
 enabled = true
-# Bis es die Freigabeseite gibt (S3), leitet nichts hierher um.
+# Die Freigabeseite (seite/). Supabase leitet beim Verbinden einer KI auf <site_url>/verbinden.
 site_url = "http://127.0.0.1:3000"
 additional_redirect_urls = []
 jwt_expiry = 3600
@@ -57,6 +57,16 @@ enabled = false
 enabled = true
 uri = "pg-functions://postgres/intern/check_invite"
 
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/intern/set_audience"
+
+# Anmeldung einer fremden KI (MCP). Sie registriert sich selbst, erlaubt wird nur auf dem iPhone (connect).
+[auth.oauth_server]
+enabled = true
+allow_dynamic_registration = true
+authorization_url_path = "/verbinden"
+
 [edge_runtime]
 enabled = true
 # Sonst bricht der lokale Worker Arbeit in waitUntil ab.
@@ -70,3 +80,12 @@ verify_jwt = false
 [functions.ai]
 verify_jwt = false
 static_files = ["./functions/ai/prompts/*.md"]
+
+[functions.sync]
+verify_jwt = false
+
+[functions.connect]
+verify_jwt = false
+
+[functions.mcp]
+verify_jwt = false

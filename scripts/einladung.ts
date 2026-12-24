@@ -1,6 +1,6 @@
 // deno run -EN scripts/einladung.ts <Stufe> [Nutzungen, sonst 1] [Tage, sonst 14]
 // Gibt den Code einmal aus. Gespeichert wird nur der Hash.
-import { hashCode, newCode } from "./_code.ts";
+import { hashCode, newCode } from "../supabase/functions/_shared/code.ts";
 import { adminFromEnv, fail, print } from "./_werkzeug.ts";
 
 const [tier, uses = "1", days = "14"] = Deno.args;

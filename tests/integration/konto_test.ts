@@ -1,6 +1,7 @@
 // Function `account`: Antwort, Token-Prüfung, Sperre, Löschen.
 import { assertEquals } from "@std/assert";
-import { importJWK, type JWTPayload, SignJWT } from "jose";
+import type { JWTPayload } from "jose";
+import { foreignKey, sign } from "./_token.ts";
 import {
   API,
   begin,
@@ -15,6 +16,7 @@ import {
   sql,
   test,
 } from "./_hilfe.ts";
+import { AREAS } from "./_verbinden.ts";
 
 const expectError = async (response: Response, status: number, code: string, message?: string) => {
   assertEquals([response.status, await response.json()], [status, { type: "error", code }], message);
@@ -35,6 +37,7 @@ test("GET /account nennt Umfang, Verbrauch und Fotos und merkt sich den Kontakt"
     models: ["standard", "thorough"],
     quota: { used: 0.42, resets_at: expected!.resets_at },
     photos_left: 27,
+    sharing: Object.fromEntries(AREAS.map((area) => [area, 1])),
   });
   const [seen] =
     await sql`select last_seen >= current_date - 1 as ok from public.accounts where user_id = ${userId}`;
@@ -54,24 +57,9 @@ test("features sind Stufe und Schalter zusammen, used geht nie über 1", async (
 
 test("Nur ein echtes Token der App wird angenommen", async () => {
   const { userId, token } = await newSession();
-  const keys = await Deno.readTextFile(new URL("../../supabase/signing_keys.json", import.meta.url));
-  // Ohne key_ops: Dort steht auch "verify", das ein privater Schlüssel beim Einlesen nicht haben darf.
-  const { key_ops: _, ...jwk } = JSON.parse(keys)[0];
-  const sign = async (change: JWTPayload, expires = "5m", key = jwk) =>
-    await new SignJWT({ role: "authenticated", sub: userId, ...change })
-      .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
-      .setIssuer(change.iss ?? `${API}/auth/v1`)
-      .setAudience(change.aud ?? "authenticated")
-      .setIssuedAt()
-      .setExpirationTime(expires)
-      .sign(await importJWK(key, "ES256"));
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
-    "sign",
-    "verify",
-  ]);
-  const { key_ops: __, ...foreignKey } = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const signed = (change: JWTPayload = {}, options = {}) => sign({ sub: userId, ...change }, options);
 
-  const good = await callFunction("account", await sign({}));
+  const good = await callFunction("account", await signed());
   await good.body?.cancel();
   assertEquals(good.status, 200, "Gegenstück: selbst unterschriebenes, richtiges Token geht");
 
@@ -81,12 +69,12 @@ test("Nur ein echtes Token der App wird angenommen", async () => {
     "Secret Key": SECRET,
     "kein JWT": "abc",
     "Unterschrift verändert": token.slice(0, -10) + "AAAAAAAAAA",
-    "fremder Schlüssel": await sign({}, "5m", foreignKey),
-    "abgelaufen": await sign({}, "-1m"),
-    "anderer Aussteller": await sign({ iss: "https://example.com/auth/v1" }),
-    "anderer Empfänger": await sign({ aud: `${API}/functions/v1/mcp` }),
-    "Token einer fremden KI": await sign({ client_id: crypto.randomUUID() }),
-    "Konto gibt es nicht": await sign({ sub: crypto.randomUUID() }),
+    "fremder Schlüssel": await signed({}, { key: await foreignKey() }),
+    "abgelaufen": await signed({}, { expires: "-1m" }),
+    "anderer Aussteller": await signed({ iss: "https://example.com/auth/v1" }),
+    "anderer Empfänger": await signed({ aud: `${API}/functions/v1/mcp` }),
+    "Token einer fremden KI": await signed({ client_id: crypto.randomUUID() }),
+    "Konto gibt es nicht": await signed({ sub: crypto.randomUUID() }),
   };
   for (const [name, value] of Object.entries(bad)) {
     for (const method of ["GET", "DELETE"]) {

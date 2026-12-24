@@ -59,14 +59,15 @@ Deno.test("Jeder Ton ist bekannt, geerbte Namen nicht", () => {
 });
 
 Deno.test("Ältere Fassung bekommt ihre Werkzeuge, zu alte app_outdated", () => {
+  const rest = { kind: "read", title: "", access: "any_shared" };
   const fake = (contract: number): Contract => ({
     aktionen: {
       failure: {},
       journal_tags: [],
       contract,
       actions: [
-        { id: `tool_${contract}`, summary: "", channels: ["mcp", "assistant"], schema: {} },
-        { id: "only_mcp", summary: "", channels: ["mcp"], schema: {} },
+        { ...rest, id: `tool_${contract}`, summary: "", channels: ["mcp", "assistant"], schema: {} },
+        { ...rest, id: "only_mcp", summary: "", channels: ["mcp"], schema: {} },
       ],
     },
     mahlzeit: {},
