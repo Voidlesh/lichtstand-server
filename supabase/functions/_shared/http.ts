@@ -15,6 +15,7 @@ const STATUS = {
   denied: 409,
   not_ready: 409,
   sharing_stopped: 409,
+  change_closed: 409,
   started_before: 409,
   used_twice: 409,
   code_expired: 410,

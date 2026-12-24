@@ -37,6 +37,7 @@ const NOW = Date.parse("2026-06-17T20:35:00+02:00");
 const stored = (area: string, change: Json = {}): StoredArea => ({
   data: { ...example(area), ...change } as AreaData,
   updated_at: "2026-06-17T19:00:01+02:00",
+  journal_ended: false,
 });
 const answer = (tool: string, args: Json, ...areas: [string, StoredArea][]) =>
   JSON.parse(read(tool, args, new Map(areas), NOW));
@@ -88,6 +89,7 @@ Deno.test("Bereiche: Das Schema benutzt nur, was der Server prüft", () => {
     "properties",
     "required",
     "additionalProperties",
+    "anyOf",
   ];
   const check = (schema: Json, path: string) => {
     const unknown = Object.keys(schema).filter((key) => !known.includes(key));
@@ -97,9 +99,10 @@ Deno.test("Bereiche: Das Schema benutzt nur, was der Server prüft", () => {
       check(part as Json, `${path}.${name}`);
     }
     if (schema.items) check(schema.items as Json, `${path}[]`);
+    for (const one of (schema.anyOf ?? []) as Json[]) check(one, `${path}|`);
   };
   for (const [area, schema] of Object.entries(AREAS[1].areas)) check(schema as unknown as Json, area);
-  for (const { id, schema } of toolsFor(NAMES, contract)) check(schema, id);
+  for (const { id, schema } of toolsFor({ areas: NAMES, write_areas: NAMES }, contract)) check(schema, id);
 });
 
 Deno.test("Adressen: nur die ganze, und das Ziel muss dazu passen", () => {
@@ -152,7 +155,7 @@ Deno.test("Verschlüsselung: nur mit Konto, Platz und Schlüssel zu öffnen", as
 
 Deno.test("Jede Antwort hat genau die Form ihrer Aktion", () => {
   const all = new Map(NAMES.map((area) => [area, stored(area)]));
-  for (const { id, area } of toolsFor(NAMES, contract)) {
+  for (const { id, area } of toolsFor({ areas: NAMES, write_areas: [] }, contract)) {
     if (id === "search_exercises") {
       assert(fits(search({ query: "curl" }), resultOf(id)), id);
       continue;
@@ -185,6 +188,7 @@ Deno.test("Alter: Minuten, Stunden, ab 24 Stunden die Warnung, der älteste Bere
   const at = (as_of: string, updated_at = as_of) => ({
     data: { ...example("sleep"), as_of } as AreaData,
     updated_at,
+    journal_ended: false,
   });
   const note = (area: StoredArea) => answer("get_overview", {}, ["sleep", area]).freshness_note;
   assertStringIncludes(note(at("2026-06-17T19:00:00+02:00")), "Stand vom iPhone, 95 Minuten alt.");
@@ -218,7 +222,11 @@ Deno.test("Hinweise schreibt der Server, ein guide aus der App kommt nicht durch
 
 Deno.test("Heute: in der Zeitzone des iPhones, und partial_day nur, wenn der Tag in der Antwort steht", () => {
   const at = (as_of: string, now: string) => {
-    const area = { data: { ...example("sleep"), as_of } as AreaData, updated_at: as_of };
+    const area = {
+      data: { ...example("sleep"), as_of } as AreaData,
+      updated_at: as_of,
+      journal_ended: false,
+    };
     return JSON.parse(read("get_overview", {}, new Map([["sleep", area]]), Date.parse(now))).freshness_note;
   };
   const nothing = "Für heute ist noch nichts übertragen.";
@@ -296,5 +304,11 @@ Deno.test("Übungen: deutsch, englisch, Muskel, Gerät und Einschränkung", () =
   const { schema } = contract.aktionen.actions.find(({ id }) => id === "search_exercises")!;
   const ids = ((schema.properties as Json).muscle as Json).enum as string[];
   const shown = resultOf("search_exercises").properties!.exercises!.items!.properties!.muscles!.items!.enum;
-  assertEquals(ids.map((id) => MUSCLES[id]), shown);
+  assertEquals(ids, shown);
+  assertEquals(ids, Object.keys(MUSCLES));
+  assertEquals(
+    ((chest.exercises as Json[])[0]!.muscles as string[]).includes("chest"),
+    true,
+    "Kennung, kein deutscher Name",
+  );
 });

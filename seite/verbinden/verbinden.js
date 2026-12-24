@@ -48,7 +48,7 @@ const MESSAGES = {
   ],
   unknown_target: [
     "Hier geht es nicht weiter",
-    `Das Ziel ist unbekannt, deshalb springt die Seite nicht dorthin. ${CHECK_CONNECTION}`,
+    `Das Ziel ist unbekannt, deshalb springt die Seite nicht dorthin. ${CHECK_CONNECTION} ${NEW_CODE}`,
   ],
   denied: ["Abgelehnt", "Es wurde nichts freigegeben. Du kannst das Fenster schließen."],
   wrong_number: ["Die Zahl war falsch", `Es wurde nichts freigegeben. ${NEW_CODE}`],

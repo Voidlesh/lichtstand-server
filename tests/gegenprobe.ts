@@ -35,6 +35,11 @@ function statements(remove: string, restore: string): Pick<Probe, "remove" | "re
   return { remove: () => sql.unsafe(remove), restore: () => sql.unsafe(restore) };
 }
 
+const both = (a: Pick<Probe, "remove" | "restore">, b: typeof a): typeof a => ({
+  remove: async () => [await a.remove(), await b.remove()],
+  restore: async () => [await a.restore(), await b.restore()],
+});
+
 const run = async (command: string, ...args: string[]) => {
   const { success, stdout } = await new Deno.Command(command, { args, stderr: "inherit" }).output();
   if (!success) throw new Error(`${command} ${args[0]} gescheitert`);
@@ -73,6 +78,11 @@ const AUDIENCE = "intern.set_audience(jsonb)";
 const SAVE = "public.save_area(uuid, text, integer, integer, timestamptz, bytea)";
 const STOP = "public.stop_sharing(uuid, text)";
 const COUNT = "intern.count_call(uuid, timestamptz)";
+const ADD = "intern.add_change(uuid, integer, uuid, text, text, bytea, text, text, timestamptz, boolean)";
+const CHANGE = "public.change_connection(uuid, uuid, text[], text[])";
+const NIGHT = "intern.nightly(timestamptz)";
+const REPORT = "public.report_change(uuid, uuid, text, text)";
+const DISCARD = "intern.discard_changes()";
 
 const probes: Probe[] = [
   {
@@ -594,7 +604,11 @@ const probes: Probe[] = [
     guard: "Verkleinerte Rechte gelten beim nächsten Aufruf",
     file: "verbinden",
     test: "Rechte ändern und Trennen",
-    ...editFile("mcp/mcp.ts", 'access === "area" && areas.includes(area!)', 'access === "area"'),
+    ...editFile(
+      "mcp/mcp.ts",
+      'return (kind === "read" ? areas : write_areas).includes(area!);',
+      "return true;",
+    ),
   },
   {
     guard: "Token von vor der Verbindung gelten nicht",
@@ -626,8 +640,8 @@ const probes: Probe[] = [
     test: "Schalter mcp aus",
     ...editFile(
       "connect/connections.ts",
-      "{ admin, userId }: AppCaller, id: string): Promise<Response> {\n  const { error }",
-      '{ admin, userId, account }: AppCaller, id: string): Promise<Response> {\n  if (!account.features.mcp_read) throw new ApiError("mcp_off");\n  const { error }',
+      "{ admin, userId }: AppCaller, id: string): Promise<Response> {\n  const nothing =",
+      '{ admin, userId, account }: AppCaller, id: string): Promise<Response> {\n  if (!account.features.mcp_read) throw new ApiError("mcp_off");\n  const nothing =',
     ),
   },
   {
@@ -835,6 +849,416 @@ const probes: Probe[] = [
     file: "seite/seite",
     test: "Fremdes Ziel",
     ...editFile("../../seite/verbinden/verbinden.js", "if (!isAllowedTarget(target))", 'if (target === "")', {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Ändernde Werkzeuge nur mit Schreibrecht",
+    file: "unit/aendern",
+    test: "Werkzeuge: Schreibrecht je Bereich",
+    ...editFile("mcp/mcp.ts", '(kind === "read" ? areas : write_areas)', "areas", { restart: false }),
+  },
+  {
+    guard: "undo_change und get_changes nur mit Schreibrecht",
+    file: "unit/aendern",
+    test: "Werkzeuge: Schreibrecht je Bereich",
+    ...editFile("mcp/mcp.ts", " && write_areas.length > 0;", ";", { restart: false }),
+  },
+  {
+    guard: "Die Datenbank prüft das Schreibrecht selbst",
+    file: "aendern",
+    test: "Ohne Schreibrecht",
+    ...edit(ADD, ["not v_area = any (v_connection.write_areas)", "false"]),
+  },
+  {
+    guard: "Zurücknehmen verlangt das Recht für den ursprünglichen Bereich",
+    file: "aendern",
+    test: "Schreibrecht gilt je Bereich",
+    ...edit(ADD, [
+      "not v_area = any (v_connection.write_areas)",
+      "p_undo is null and not v_area = any (v_connection.write_areas)",
+    ]),
+  },
+  {
+    guard: "Zurücknehmen nur für eigene Änderungen",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(ADD, [
+      "where connection_id = p_connection and starts_with(",
+      "where user_id = v_connection.user_id and starts_with(",
+    ]),
+  },
+  {
+    guard: "Höchstens eine Rücknahme je Änderung",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(ADD, ["where target = v_target.id and", "where false and"]),
+  },
+  {
+    guard: "Derselbe Aufruf ergibt dieselbe Änderung",
+    file: "aendern",
+    test: "Derselbe Aufruf mehrmals",
+    ...edit(ADD, ["and fingerprint = p_fingerprint", "and false"]),
+  },
+  {
+    guard: "Gleichzeitige Aufrufe warten aufeinander",
+    file: "aendern",
+    test: "Derselbe Aufruf mehrmals",
+    ...edit(ADD, [
+      "where user_id = (select user_id from public.connections where id = p_connection) for update;",
+      "where false;",
+    ], [
+      "from public.connections where id = p_connection for update;",
+      "from public.connections where id = p_connection;",
+    ], ["insert into public.changes (id", "perform pg_sleep(0.2); insert into public.changes (id"]),
+  },
+  {
+    guard: "Ein Auftrag von vor der Änderung der Rechte gilt nicht mehr",
+    file: "aendern",
+    test: "Ein Auftrag ist unterwegs",
+    ...edit(ADD, ["v_connection.rights_number <> p_rights", "false"]),
+  },
+  {
+    guard: "Ein Auftrag prüft unter der Sperre, ob die Verbindung noch besteht",
+    file: "aendern",
+    test: "Ein Auftrag ist unterwegs",
+    ...edit(ADD, ["or v_connection.revoked_at is not null", ""], [
+      "v_connection.rights_number <> p_rights",
+      "false",
+    ]),
+  },
+  {
+    guard: "Anlegen und Beenden sperren dieselbe Verbindung",
+    file: "aendern",
+    test: "Anlegen, Melden und Beenden gleichzeitig",
+    ...edit(ADD, [
+      "where user_id = (select user_id from public.connections where id = p_connection) for update;",
+      "where false;",
+    ], [
+      "from public.connections where id = p_connection for update;",
+      "from public.connections where id = p_connection; perform pg_sleep(0.05);",
+    ]),
+  },
+  {
+    guard: "Trennen verwirft Wartendes",
+    file: "aendern",
+    test: "Trennen: Wartendes",
+    ...edit(DISCARD, ["delete from public.changes where", "delete from public.changes where false and"]),
+  },
+  {
+    guard: "DELETE /sync verwirft Wartendes",
+    file: "aendern",
+    test: "DELETE /sync: Wartendes",
+    ...edit(DISCARD, ["delete from public.changes where", "delete from public.changes where false and"]),
+  },
+  {
+    guard: "Verkleinern verwirft Wartendes",
+    file: "aendern",
+    test: "Rechte verkleinern: Wartendes",
+    ...edit(DISCARD, ["and not area = any (new.write_areas)", "and false"]),
+  },
+  {
+    guard: "Ende einer Freigabe verwirft Wartendes",
+    file: "aendern",
+    test: "Bereich nicht mehr freigeben",
+    ...edit(DISCARD, ["and not area = any (new.write_areas)", "and false"]),
+  },
+  {
+    guard: "Neu verbinden mit weniger Rechten verwirft Wartendes",
+    file: "aendern",
+    test: "Neu verbinden mit weniger",
+    ...edit(DISCARD, ["and not area = any (new.write_areas)", "and false"]),
+  },
+  {
+    guard: "Verworfenes wartet nie wieder",
+    file: "aendern",
+    test: "Rechte verkleinern: Wartendes",
+    ...edit(REPORT, ["then v_state = 'waiting'", "then v_state in ('waiting', 'discarded')"]),
+  },
+  {
+    guard: "Zustände laufen nur vorwärts",
+    file: "aendern",
+    test: "Zustände laufen nur vorwärts",
+    ...edit(REPORT, ["return 'closed';", "null;"]),
+  },
+  {
+    guard: "Meldungen gelten nur für das eigene Konto",
+    file: "aendern",
+    test: "Meldungen: nur feste",
+    ...edit(REPORT, ["where id = p_id and user_id = p_user", "where id = p_id"]),
+  },
+  {
+    guard: "Eine ausgeführte Rücknahme schließt die ursprüngliche Änderung",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(REPORT, ["and v_change.target is not null", "and false"]),
+  },
+  {
+    guard: "Eine Rücknahme macht aus abgelehnt nie zurückgenommen",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(REPORT, ["and state <> 'rejected'", ""]),
+  },
+  {
+    guard: "Nach der Meldung ist der Inhalt gelöscht",
+    file: "aendern",
+    test: "Zustände laufen nur vorwärts",
+    ...statements(
+      "create function intern.probe() returns trigger language plpgsql as 'begin new.args := old.args; return new; end'; alter table public.changes drop constraint changes_check; create trigger probe before update of args on public.changes for each row execute function intern.probe()",
+      "drop trigger probe on public.changes; drop function intern.probe(); update public.changes set args = null where state <> 'waiting'; alter table public.changes add constraint changes_check check (args is null or state = 'waiting')",
+    ),
+  },
+  {
+    guard: "100 Änderungen am Tag",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [">= 100", ">= 101"]),
+  },
+  {
+    guard: "50 offene Änderungen",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [">= 50", ">= 51"]),
+  },
+  {
+    guard: "Verfallenes geht nicht mehr ans iPhone",
+    file: "aendern",
+    test: "Nach 7 Tagen verfallen",
+    ...edit("public.waiting_changes(uuid)", ["and intern.change_state(h, now()) = 'waiting'", ""]),
+  },
+  {
+    guard: "Der Nachtlauf löscht alte Änderungen",
+    file: "aendern",
+    test: "Nach 7 Tagen verfallen",
+    ...edit(NIGHT, [
+      "delete from public.changes h where",
+      "delete from public.changes h where false and",
+    ]),
+  },
+  {
+    guard: "Stufe ohne Ändern",
+    file: "aendern",
+    test: "Stufe ohne Ändern",
+    ...edit(STATE, [
+      "case when (intern.entitlement(c.user_id)).mcp_write then c.write_areas else '{}' end",
+      "c.write_areas",
+    ]),
+  },
+  {
+    guard: "Änderungen liegen verschlüsselt",
+    file: "aendern",
+    test: "Text aus der KI",
+    ...editFile(
+      "_shared/changes.ts",
+      "await seal(userId, placeOf(id), JSON.stringify(args))",
+      '"\\\\x" + [...new TextEncoder().encode(JSON.stringify(args))].map((b) => b.toString(16).padStart(2, "0")).join("")',
+    ),
+  },
+  {
+    guard: "Steuerzeichen in Aufträgen",
+    file: "aendern",
+    test: "Abgelehnt wird alles",
+    ...editFile("mcp/changes.ts", "  requirePossible(args);\n", ""),
+  },
+  {
+    guard: "Unbekannte Felder in Aufträgen",
+    file: "unit/aendern",
+    test: "Aufrufe: ein fremdes Feld",
+    ...editFile(
+      "_shared/schema.ts",
+      "Object.hasOwn(properties, name) && fits(content, properties[name]!, hidden)",
+      "!Object.hasOwn(properties, name) || fits(content, properties[name]!, hidden)",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Gründe des iPhones sind feste Kennungen",
+    file: "aendern",
+    test: "Meldungen: nur feste",
+    ...editFile("sync/changes.ts", "|| !REPORTS[state]!.includes(reason)", ""),
+  },
+  {
+    guard: "Eine unlesbare Änderung hält die übrigen nicht auf",
+    file: "aendern",
+    test: "Unlesbare Änderungen",
+    ...editFile("_shared/changes.ts", '      log("change_unreadable");', '      throw new Error("x");'),
+  },
+  {
+    guard: "Ohne Journal nur bekannte Einflüsse",
+    file: "unit/aendern",
+    test: "Biologisches Alter: ohne Journal",
+    ...editFile("mcp/filter.ts", "MARKERS.includes(name)", 'name !== "Alkohol"', { restart: false }),
+  },
+  {
+    guard: "Ende der Journal-Freigabe überholt das biologische Alter",
+    file: "aendern",
+    test: "Journal nicht mehr freigegeben",
+    ...statements(
+      "alter table public.accounts disable trigger note_journal_end",
+      "alter table public.accounts enable trigger note_journal_end",
+    ),
+  },
+  {
+    guard: "Die Seite nennt nach dem Trennen den nächsten Schritt",
+    file: "seite/seite",
+    test: "Fremdes Ziel",
+    ...editFile(
+      "../../seite/verbinden/verbinden.js",
+      "springt die Seite nicht dorthin. ${CHECK_CONNECTION} ${NEW_CODE}",
+      "springt die Seite nicht dorthin. ${CHECK_CONNECTION}",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Eine zurückgenommene Änderung zählt nicht als dieselbe",
+    file: "aendern",
+    test: "Eintragen, zurücknehmen",
+    ...edit(ADD, [
+      "and not exists (select from public.changes u where u.target = h.id",
+      "and not exists (select from public.changes u where false",
+    ]),
+  },
+  {
+    guard: "Eine abgelehnte Änderung zählt nicht als dieselbe",
+    file: "aendern",
+    test: "Eintragen, zurücknehmen",
+    ...edit(ADD, [
+      "or (state in ('waiting', 'needs_confirmation', 'applied')",
+      "or (state in ('waiting', 'needs_confirmation', 'applied', 'rejected')",
+    ]),
+  },
+  {
+    guard: "Wer einen Wert setzt, meint den neuesten",
+    file: "aendern",
+    test: "4, 5, doch 4",
+    ...edit(ADD, ["and not (p_replaces and exists", "and not (false and exists"]),
+  },
+  {
+    guard: "Der neueste im ganzen Bereich, nicht nur derselben Aktion",
+    file: "aendern",
+    test: "4, 5, doch 4",
+    ...edit(ADD, ["n.area = v_area and", "n.action = p_action and"]),
+  },
+  {
+    guard: "Was hinzufügt, bleibt auch nach anderem dasselbe",
+    file: "aendern",
+    test: "4, 5, doch 4",
+    ...edit(ADD, ["not (p_replaces and exists", "not (true and exists"]),
+  },
+  {
+    guard: "Unbestätigtes lässt sich zurückziehen",
+    file: "aendern",
+    test: "Vorschlag zurückziehen",
+    ...edit(ADD, [
+      "not in ('waiting', 'needs_confirmation', 'applied') then",
+      "not in ('waiting', 'applied') then",
+    ]),
+  },
+  {
+    guard: "Rücknahmen gehen auch nach der 100.",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [
+      "if p_undo is null and (select count(*) from public.changes where",
+      "if (select count(*) from public.changes where",
+    ]),
+  },
+  {
+    guard: "Rücknahmen gehen auch bei 50 offenen",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [
+      "if p_undo is null and (select count(*) from public.changes h where",
+      "if (select count(*) from public.changes h where",
+    ]),
+  },
+  {
+    guard: "Offene Rücknahmen belegen keinen Platz",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, ["and target is null and intern.change_state", "and intern.change_state"]),
+  },
+  {
+    guard: "Der Nachtlauf schont Änderungen mit junger Rücknahme",
+    file: "aendern",
+    test: "Nachtlauf: Eine junge",
+    ...edit(NIGHT, ["where u.target = h.id and", "where false and"]),
+  },
+  {
+    guard: "Der Nachtlauf leert Fingerabdrücke",
+    file: "aendern",
+    test: "Nach 7 Tagen verfallen",
+    ...edit(NIGHT, ["set fingerprint = null", "set fingerprint = fingerprint"]),
+  },
+  {
+    guard: "Rechte ändern sperrt zuerst das Konto",
+    file: "aendern",
+    test: "Anlegen, Melden und Beenden gleichzeitig",
+    ...both(
+      edit(CHANGE, ["perform from public.accounts where user_id = p_user for update;", ""]),
+      edit(REPORT, [
+        "if p_state = 'applied' and v_change.target is not null then",
+        "if p_state = 'applied' and v_change.target is not null then perform pg_sleep(0.1);",
+      ]),
+    ),
+  },
+  {
+    guard: "Unlesbares gilt als gescheitert",
+    file: "aendern",
+    test: "Unlesbare Änderungen",
+    ...editFile(
+      "_shared/changes.ts",
+      'unwrap(await admin.rpc("report_change", failed));',
+      "if (failed) return changes;",
+    ),
+  },
+  {
+    guard: "Tage gibt es wirklich",
+    file: "unit/aendern",
+    test: "Tage: echt",
+    ...editFile("mcp/possible.ts", "day.toISOString().slice(0, 10) !== text", "false", { restart: false }),
+  },
+  {
+    guard: "Kein Eintrag in der Zukunft",
+    file: "unit/aendern",
+    test: "Tage: echt",
+    ...editFile("mcp/possible.ts", "2 * DAY ?", "Infinity ?", { restart: false }),
+  },
+  {
+    guard: "Ein Plan beginnt am Montag",
+    file: "unit/aendern",
+    test: "Tage: echt",
+    ...editFile("mcp/possible.ts", "day.getUTCDay() === 1", "true", { restart: false }),
+  },
+  {
+    guard: "Unbekannte Übungen",
+    file: "unit/aendern",
+    test: "Übungen: aus der",
+    ...editFile("mcp/possible.ts", "!isExercise(text)", "false", { restart: false }),
+  },
+  {
+    guard: "Versteckte Zeichen in Namen",
+    file: "unit/aendern",
+    test: "Namen: Emojis",
+    ...editFile("mcp/possible.ts", "\\p{Zp}\\p{Variation_Selector}", "\\p{Zp}", { restart: false }),
+  },
+  {
+    guard: "Emojis bleiben heil",
+    file: "unit/aendern",
+    test: "Namen: Emojis",
+    ...editFile("mcp/possible.ts", ', "$1")', ', "$1\\uFE0F")', { restart: false }),
+  },
+  {
+    guard: "Namen brauchen ein sichtbares Zeichen",
+    file: "unit/aendern",
+    test: "Namen: Emojis",
+    ...editFile("mcp/possible.ts", "hasVisible(text) ?", "true ?", { restart: false }),
+  },
+  {
+    guard: "Fehler wiederholen keine Feldnamen der KI",
+    file: "unit/aendern",
+    test: "Fehler: Jeder ungültige",
+    ...editFile("mcp/mismatch.ts", "`unbekanntes Feld, ", "`unbekanntes Feld ${name}, ", {
       restart: false,
     }),
   },

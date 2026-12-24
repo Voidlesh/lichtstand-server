@@ -2,11 +2,14 @@
 //   PUT    /sync/areas/<Bereich>   ersetzt den ganzen Bereich
 //   DELETE /sync/areas/<Bereich>   Freigabe beendet
 //   DELETE /sync                   Übertragung beendet: alles löschen, alle Verbindungen trennen
+//   GET    /sync/changes           was die eigene KI ändern möchte
+//   POST   /sync/changes/<Kennung> was daraus auf dem iPhone wurde
 import { areaSchema, isArea, isAreaData, MAX_AREA_BYTES, saveArea } from "../_shared/areas.ts";
 import { type AppCaller, requireApp } from "../_shared/auth.ts";
 import { fields, readJson, reject } from "../_shared/body.ts";
 import { unwrap } from "../_shared/db.ts";
 import { ApiError } from "../_shared/http.ts";
+import { listChanges, reportChange } from "./changes.ts";
 
 /** Platz für `schema`, `as_of` und `sharing` um den Bereich herum. */
 const ENVELOPE_BYTES = 200;
@@ -14,7 +17,18 @@ const ENVELOPE_BYTES = 200;
 const MAX_INT = 2 ** 31 - 1;
 
 export async function sync(req: Request): Promise<Response> {
-  const [, , areas, area, ...rest] = new URL(req.url).pathname.replace(/\/$/, "").split("/");
+  const path = new URL(req.url).pathname.replace(/\/$/, "");
+  if (path === "/sync/changes") {
+    if (req.method !== "GET") throw new ApiError("method_not_allowed");
+    return listChanges(await requireApp(req));
+  }
+  // Swift schreibt Kennungen groß.
+  const change = /^\/sync\/changes\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(path)?.[1];
+  if (change) {
+    if (req.method !== "POST") throw new ApiError("method_not_allowed");
+    return reportChange(req, await requireApp(req), change);
+  }
+  const [, , areas, area, ...rest] = path.split("/");
   if (rest.length > 0 || (areas !== undefined && (areas !== "areas" || !isArea(area)))) {
     throw new ApiError("not_found");
   }

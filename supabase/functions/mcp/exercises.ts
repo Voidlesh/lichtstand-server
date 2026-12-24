@@ -14,7 +14,7 @@ interface Exercise {
 
 const LIMIT = 20;
 
-/** Wie `Muscle.name` und `Equipment.name` in der App. */
+/** Wie `Muscle.name` und `Equipment.name` in der App, nur zum Suchen. Die Antwort nennt Kennungen. */
 export const MUSCLES: Record<string, string> = {
   chest: "Brust",
   upperBack: "Oberer Rücken",
@@ -68,6 +68,9 @@ const LIBRARY = (Object.values(EXERCISES).at(-1) as Exercise[]).map((exercise) =
   };
 }).sort((a, b) => a.exercise.name.localeCompare(b.exercise.name, "de"));
 
+const IDS = new Set(LIBRARY.map(({ exercise }) => exercise.id));
+export const isExercise = (id: string): boolean => IDS.has(id);
+
 /** Kleiner ist besser, null passt nicht: genauer Name, alle Wörter im Namen, sonst irgendwo, zuletzt mitten im Wort. */
 function rank({ name, other }: (typeof LIBRARY)[number], query: string[]): number | null {
   if (name.join(" ") === query.join(" ")) return 0;
@@ -102,7 +105,7 @@ export function search({ query, muscle, equipment }: Json): Json {
     name,
     equipment,
     is_timed,
-    muscles: muscles.map((muscle) => MUSCLES[muscle]),
+    muscles,
   }));
   return { exercises, total: found.length };
 }

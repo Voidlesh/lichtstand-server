@@ -59,7 +59,7 @@ Deno.test("Jeder Ton ist bekannt, geerbte Namen nicht", () => {
 });
 
 Deno.test("Ältere Fassung bekommt ihre Werkzeuge, zu alte app_outdated", () => {
-  const rest = { kind: "read", title: "", access: "any_shared" };
+  const rest = { kind: "read", title: "", access: "any_shared", confirmation: "never" };
   const fake = (contract: number): Contract => ({
     aktionen: {
       failure: {},

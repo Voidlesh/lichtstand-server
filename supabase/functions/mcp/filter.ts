@@ -38,6 +38,28 @@ const BODY_AGE = [
   "week_change_years",
 ];
 
+/**
+ * Einflüsse, die nicht aus dem Journal stammen, mit den Namen aus `BioAlter.swift`. Alles andere gilt ohne Journal als
+ * nicht freigegeben, auch ein Name, den der Server noch nicht kennt.
+ */
+const MARKERS = [
+  "Schlafdauer",
+  "Schlafregelmäßigkeit",
+  "Schritte",
+  "Moderate Bewegung",
+  "Intensive Bewegung",
+  "Krafttraining",
+  "VO₂max",
+  "Ruhepuls",
+  "Körperfett",
+  "Magermasse",
+];
+
+const withoutJournal = (age: Json): Json => ({
+  ...age,
+  ...Array.isArray(age.markers) && { markers: age.markers.filter(({ name }) => MARKERS.includes(name)) },
+});
+
 const GUIDE = "Fehlende Werte wurden nicht gemessen, sie sind nicht 0. Einheiten stehen im Feldnamen.";
 
 /** Hinweise für die KI. Was die App dazu schickt, verwirft der Server: Es käme sonst als Anweisung an. */
@@ -60,7 +82,13 @@ const pick = (from: Json, names: string[]): Json =>
   Object.fromEntries(names.filter((name) => Object.hasOwn(from, name)).map((name) => [name, from[name]]));
 
 /** Antwort als Text für die KI. `areas` enthält nur Bereiche, die diese Verbindung lesen darf. */
-export function read(tool: string, args: Json, areas: Map<string, StoredArea>, now: number): string {
+export function read(
+  tool: string,
+  args: Json,
+  areas: Map<string, StoredArea>,
+  now: number,
+  { readsJournal = true, pending = 0 } = {},
+): string {
   if (areas.size === 0) throw new Refusal("Noch keine Werte. Bitte Lichtstand auf dem iPhone öffnen.");
   const stored = [...areas.values()];
   // Der älteste Stand zählt, sonst wirkten alte Werte frisch.
@@ -76,6 +104,7 @@ export function read(tool: string, args: Json, areas: Map<string, StoredArea>, n
         freshness_note: [freshness(minutes), nothingToday(areas, now)].filter(Boolean).join(" "),
         guide: [
           GUIDE,
+          ...pending > 0 ? ["pending_changes: So viele deiner Änderungen stehen noch nicht in data."] : [],
           ...partial_day ? ["partial_day ist noch nicht vollständig."] : [],
           ...[...areas.keys()].map((area) => GUIDES[area]),
         ].join(" "),
@@ -83,6 +112,7 @@ export function read(tool: string, args: Json, areas: Map<string, StoredArea>, n
           area_as_of: Object.fromEntries([...areas].map(([name, { data }]) => [name, data.as_of])),
         },
         ...note && { note },
+        ...pending > 0 && { pending_changes: pending },
         data,
       },
       (_, value) => typeof value === "string" ? withoutControls(value) : value,
@@ -99,7 +129,10 @@ export function read(tool: string, args: Json, areas: Map<string, StoredArea>, n
     return bounded(answer(overview, undefined, today));
   }
   const { data } = oldest;
-  if (tool === "get_body_age") return bounded(answer(pick(data, BODY_AGE)));
+  if (tool === "get_body_age") {
+    const age = pick(data, BODY_AGE);
+    return bounded(answer(readsJournal && !oldest.journal_ended ? age : withoutJournal(age)));
+  }
   if (tool === "get_plans") return bounded(answer(pick(data, ["plans", "routines"])));
   if (tool === "get_strength") return bounded(answer(strength(data, args.exercise_id)));
 

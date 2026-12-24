@@ -10,6 +10,7 @@ type LogEvent =
   | "profile_not_deleted"
   | "clients_not_deleted"
   | "finish_failed"
+  | "change_unreadable"
   | "usage_missing";
 
 /** Wie eine Antwort der KI endete, wenn nicht mit einem Fehler von uns. */

@@ -53,7 +53,14 @@ test("Der gedachte Weg: Code, Zahl, Erlauben, Token, Werkzeuge", async () => {
   assertEquals((await app.current()).state, "approved");
 
   const { body: { access_token } } = await ai.exchange(target);
-  assertEquals(await tools(access_token), ["get_overview", "get_sleep", "get_journal"]);
+  assertEquals(await tools(access_token), [
+    "get_overview",
+    "get_sleep",
+    "get_journal",
+    "get_changes",
+    "set_journal_entry",
+    "undo_change",
+  ]);
   const [connection] = await app.connections();
   assertEquals(
     [connection!.label, connection!.areas, connection!.write_areas, connection!.last_used],
@@ -338,7 +345,8 @@ test("Rechte ändern und Trennen wirken beim nächsten Aufruf", async () => {
   const { token, id, refresh, ai } = await connectAi(app, { areas: ["sleep", "nutrition"] });
   assertEquals(await tools(token), ["get_overview", "get_sleep", "get_nutrition"]);
   expect(await app.rights(id, ["nutrition"], ["nutrition"]), 204, null);
-  assertEquals(await tools(token), ["get_overview", "get_nutrition"]);
+  const writing = ["get_changes", "log_drink", "log_meal", "undo_change"];
+  assertEquals(await tools(token), ["get_overview", "get_nutrition", ...writing]);
   expect(await app.rights(id, ["nutrition"], ["sleep"]), 400, "invalid_request");
   expect(await stranger.rights(id, ["sleep"]), 404, "not_found");
   expect(await stranger.disconnect(id), 204, null);

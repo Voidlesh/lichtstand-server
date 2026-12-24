@@ -24,17 +24,15 @@ export async function changeRights(
   id: string,
 ): Promise<Response> {
   const body = fields(await readJson(req, 10_000, "invalid_request"), ["areas", "write_areas"]);
-  const rights = checkRights(body.areas, body.write_areas);
-  const result = await admin.from("connections").update(rights)
-    .eq("id", id).eq("user_id", userId).is("revoked_at", null).select("id");
-  if (unwrap(result).length === 0) throw new ApiError("not_found");
+  const { areas, write_areas } = checkRights(body.areas, body.write_areas);
+  const rights = { p_user: userId, p_id: id, p_areas: areas, p_write_areas: write_areas };
+  if (!unwrap(await admin.rpc("change_connection", rights))) throw new ApiError("not_found");
   return new Response(null, { status: 204 });
 }
 
 /** Zweimal Trennen ist kein Fehler. Danach widerruft die App noch die Zustimmung bei Supabase Auth. */
 export async function disconnect(_req: Request, { admin, userId }: AppCaller, id: string): Promise<Response> {
-  const { error } = await admin.from("connections").update({ revoked_at: new Date().toISOString() })
-    .eq("id", id).eq("user_id", userId).is("revoked_at", null);
-  if (error) throw new ApiError("internal");
+  const nothing = { p_user: userId, p_id: id, p_areas: null, p_write_areas: null };
+  unwrap(await admin.rpc("change_connection", nothing));
   return new Response(null, { status: 204 });
 }
