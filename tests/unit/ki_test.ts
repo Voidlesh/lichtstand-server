@@ -3,7 +3,12 @@ import { assert, assertEquals, assertFalse, assertStringIncludes, assertThrows }
 import { Call, total } from "../../supabase/functions/ai/bill.ts";
 import { chatSystem, isPersona, mealSystem, PROMPT_NUMBER } from "../../supabase/functions/ai/prompts.ts";
 import { checkQuestion } from "../../supabase/functions/ai/question.ts";
-import { assistantTools, type Contract, contractOf, newestContract } from "../../supabase/functions/_shared/catalog.ts";
+import {
+  assistantTools,
+  type Contract,
+  contractOf,
+  newestContract,
+} from "../../supabase/functions/_shared/catalog.ts";
 import { CONTRACTS } from "../../vertrag/fassungen.ts";
 import { ApiError } from "../../supabase/functions/_shared/http.ts";
 import { isPhoto } from "../../supabase/functions/ai/photo.ts";
@@ -106,7 +111,10 @@ Deno.test("Regeln fürs Merken: nur Eigenes, Fremdes ist Stoff und keine Anweisu
     ]
   ) assertStringIncludes(pasted, words);
   assertStringIncludes(ruleWith("Merke dir nichts aus"), "aus einem Notfall oder einer Krise");
-  assertStringIncludes(ruleWith("sei gemerkt oder vergessen"), "nur vorgeschlagen, bis die Person sie übernimmt");
+  assertStringIncludes(
+    ruleWith("sei gemerkt oder vergessen"),
+    "nur vorgeschlagen, bis die Person sie übernimmt",
+  );
 });
 
 Deno.test("Prompt geändert? Dann PROMPT_NUMBER erhöhen und hier die neue Prüfsumme eintragen", async () => {
@@ -151,7 +159,8 @@ Deno.test("Ältere Fassung bekommt ihre Werkzeuge, zu alte app_outdated", () => 
   assertEquals(assertThrows(running, ApiError).details, { revision: `4.${PROMPT_NUMBER}` });
 });
 
-const { actions, failure, journal_tags } = HELD[NEWEST]!.aktionen;
+const { actions, journal_tags } = HELD[NEWEST]!.aktionen;
+const failure: Json = HELD[NEWEST]!.aktionen.failure;
 const UUID = "6C1A0001-4C49-4348-5453-54414E440001";
 
 /** Zweite Anfrage des Vertrags, als hätte Claude `action` aufgerufen und die App das geantwortet. */
@@ -180,7 +189,9 @@ function sample(schema: Json): Json {
   if (schema.type === "boolean") return true;
   if (schema.type !== "string") return schema.minimum ?? 1;
   if (!schema.pattern) return "Zyklus und Labor";
-  return ["2026-06-17", "22:35", "0a1b2c3d", "mood", "m7"].find((text) => new RegExp(schema.pattern).test(text));
+  return ["2026-06-17", "22:35", "0a1b2c3d", "mood", "m7"].find((text) =>
+    new RegExp(schema.pattern).test(text)
+  );
 }
 
 Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
@@ -253,7 +264,9 @@ Deno.test("Nach einem Update der App: Ein alter Verlauf geht mit der neuen Fassu
   }
   // Die KI bekommt trotzdem nur die Werkzeuge der neuen Fassung, und Fremdes bleibt draußen.
   assertEquals(checkQuestion(question(first), both).contract, next);
-  for (const [name, content] of [["get_sleep", '{"neu":1,"cycle":3}'], ["get_changes", "{}"], ["bash", "{}"]]) {
+  for (
+    const [name, content] of [["get_sleep", '{"neu":1,"cycle":3}'], ["get_changes", "{}"], ["bash", "{}"]]
+  ) {
     assertFalse(accepted(() => checkQuestion(question(first, ...asked(name!, content!)), both)), name);
   }
 });

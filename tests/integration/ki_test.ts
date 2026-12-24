@@ -8,7 +8,19 @@ import { PROMPT_NUMBER } from "../../supabase/functions/ai/prompts.ts";
 import { CONTRACTS } from "../../vertrag/fassungen.ts";
 import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";
 import { callFunction, newSession, setSwitch, spendTotal, sql, test, until } from "./_hilfe.ts";
-import { ask, assistantMessage, chat, CONTRACT, image, jpeg, type Json, meal, say, send, testAi } from "./_ki.ts";
+import {
+  ask,
+  assistantMessage,
+  chat,
+  CONTRACT,
+  image,
+  jpeg,
+  type Json,
+  meal,
+  say,
+  send,
+  testAi,
+} from "./_ki.ts";
 
 const revisionOf = (contract: number) => `${contract}.${PROMPT_NUMBER}`;
 const REVISION = revisionOf(CONTRACT);
@@ -540,32 +552,39 @@ testAi("Fassung: alt, neu, unlesbar", async (anthropic) => {
   assertEquals((await ask(token, chat({ revision: REVISION }))).last.type, "done");
 });
 
-testAi("Zwei Fassungen nebeneinander, und die App wird mitten im Gespräch aktualisiert", async (anthropic) => {
-  const { token } = await newSession();
-  const night = { from: "2026-06-11", to: "2026-06-17", today: "2026-06-17" };
-  anthropic.replies = [{
-    content: [
-      { type: "thinking", thinking: "GEHEIM-gedanke" },
-      { type: "tool_use", id: "toolu_1", name: "get_sleep", input: { from: night.from, to: night.to } },
-    ],
-    stop: "tool_use",
-  }, { content: [text("Gut geschlafen.")] }];
-  const old = await ask(token, chat({ contract: 1 }));
-  assertEquals([old.last.type, old.last.revision], ["done", revisionOf(1)]);
-  const names = (call: number) => anthropic.calls[call]!.body.tools.map(({ name }: Json) => name);
-  assertFalse(names(0).includes("remember"));
+testAi(
+  "Zwei Fassungen nebeneinander, und die App wird mitten im Gespräch aktualisiert",
+  async (anthropic) => {
+    const { token } = await newSession();
+    const night = { from: "2026-06-11", to: "2026-06-17", today: "2026-06-17" };
+    anthropic.replies = [{
+      content: [
+        { type: "thinking", thinking: "GEHEIM-gedanke" },
+        { type: "tool_use", id: "toolu_1", name: "get_sleep", input: { from: night.from, to: night.to } },
+      ],
+      stop: "tool_use",
+    }, { content: [text("Gut geschlafen.")] }];
+    const old = await ask(token, chat({ contract: 1 }));
+    assertEquals([old.last.type, old.last.revision], ["done", revisionOf(1)]);
+    const names = (call: number) => anthropic.calls[call]!.body.tools.map(({ name }: Json) => name);
+    assertFalse(names(0).includes("remember"));
 
-  const answered = assistantMessage(old);
-  const result = { type: "tool_result", tool_use_id: "toolu_1", content: JSON.stringify(night) };
-  const messages = [...chat().messages, answered, { role: "user", content: [result] }];
-  const updated = await ask(token, chat({ messages, revision: old.last.revision }));
-  assertEquals([updated.status, updated.last.code, updated.last.revision], [409, "revision_changed", REVISION]);
-  // Wie die App: Denkblöcke weg, noch einmal mit der neuen Fassung.
-  answered.content = answered.content.filter(({ type }: Json) => type !== "thinking");
-  const again = await ask(token, chat({ messages, revision: REVISION }));
-  assertEquals([again.last.type, again.last.revision], ["done", REVISION]);
-  assert(names(1).includes("remember"));
-});
+    const answered = assistantMessage(old);
+    const result = { type: "tool_result", tool_use_id: "toolu_1", content: JSON.stringify(night) };
+    const messages = [...chat().messages, answered, { role: "user", content: [result] }];
+    const updated = await ask(token, chat({ messages, revision: old.last.revision }));
+    assertEquals([updated.status, updated.last.code, updated.last.revision], [
+      409,
+      "revision_changed",
+      REVISION,
+    ]);
+    // Wie die App: Denkblöcke weg, noch einmal mit der neuen Fassung.
+    answered.content = answered.content.filter(({ type }: Json) => type !== "thinking");
+    const again = await ask(token, chat({ messages, revision: REVISION }));
+    assertEquals([again.last.type, again.last.revision], ["done", REVISION]);
+    assert(names(1).includes("remember"));
+  },
+);
 
 testAi("Merken, Vorschlagen und Ablehnen aus den Beispielen gehen bis zur KI durch", async (anthropic) => {
   const { token } = await newSession();
@@ -575,7 +594,11 @@ testAi("Merken, Vorschlagen und Ablehnen aus den Beispielen gehen bis zur KI dur
     const answer = await ask(token, { ...question, revision: REVISION });
     assertEquals(answer.last.type, "done", name);
     const sent = JSON.stringify(anthropic.calls.at(-1)!.body.messages);
-    assertEquals(sent.replace(',"cache_control":{"type":"ephemeral"}', ""), JSON.stringify(question.messages), name);
+    assertEquals(
+      sent.replace(',"cache_control":{"type":"ephemeral"}', ""),
+      JSON.stringify(question.messages),
+      name,
+    );
   }
 });
 

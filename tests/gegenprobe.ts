@@ -71,7 +71,9 @@ function editFile(
 
 /** Ergebnisse zählen gegen jede gehaltene Fassung, deshalb muss die Stelle in allen fehlen. */
 const inEveryContract = (from: string, to: string) =>
-  ["1", "2"].map((n) => editFile(`../../vertrag/${n}/aktionen.json`, from, to, { restart: false })).reduce(both);
+  ["1", "2"].map((n) => editFile(`../../vertrag/${n}/aktionen.json`, from, to, { restart: false })).reduce(
+    both,
+  );
 
 const BEGIN = "intern.begin_request(uuid, text, text, integer, timestamptz)";
 const FINISH = "public.finish_request(uuid, jsonb)";
@@ -1389,13 +1391,17 @@ const probes: Probe[] = [
     guard: "Halteübungen nach Zeit",
     file: "unit/aendern",
     test: "Übungen: Halteübungen",
-    ...editFile("mcp/possible.ts", "timed === undefined || timed", "timed !== null || timed", { restart: false }),
+    ...editFile("mcp/possible.ts", "timed === undefined || timed", "timed !== null || timed", {
+      restart: false,
+    }),
   },
   {
     guard: "Genau eines von Wiederholungen und Zeit",
     file: "unit/aendern",
     test: "Übungen: Halteübungen",
-    ...editFile("mcp/possible.ts", "(reps === undefined) === (seconds === undefined)", "false", { restart: false }),
+    ...editFile("mcp/possible.ts", "(reps === undefined) === (seconds === undefined)", "false", {
+      restart: false,
+    }),
   },
   {
     guard: "Kein Umbenennen ohne Namen",
@@ -1436,7 +1442,9 @@ const probes: Probe[] = [
     guard: "Alte Ergebnisse zählen gegen jede gehaltene Fassung",
     file: "unit/ki",
     test: "Nach einem Update",
-    ...editFile("ai/results.ts", "return contracts.some(", "return contracts.slice(-1).some(", { restart: false }),
+    ...editFile("ai/results.ts", "return contracts.some(", "return contracts.slice(-1).some(", {
+      restart: false,
+    }),
   },
   {
     guard: "Alte Übersicht zählt gegen jede gehaltene Fassung",
@@ -1474,9 +1482,14 @@ const probes: Probe[] = [
     guard: "Diagramm und Gedächtnis nur für den Assistenten",
     file: "unit/aendern",
     test: "Werkzeuge: Schreibrecht",
-    ...editFile("mcp/mcp.ts", 'if (!channels.includes("mcp")) return false;', 'if (!channels.includes("mcp")) return true;', {
-      restart: false,
-    }),
+    ...editFile(
+      "mcp/mcp.ts",
+      'if (!channels.includes("mcp")) return false;',
+      'if (!channels.includes("mcp")) return true;',
+      {
+        restart: false,
+      },
+    ),
   },
   {
     guard: "Nach drei abgelehnten Rücknahmen ist Schluss",
