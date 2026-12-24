@@ -3,22 +3,26 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { CONTRACTS } from "../../../vertrag/fassungen.ts";
 import { ApiError } from "./http.ts";
 
+export interface ContractAction {
+  id: string;
+  kind: string;
+  title: string;
+  summary: string;
+  channels: string[];
+  /** `area`: braucht den Bereich in `area`. `original_change`: den der ursprünglichen Änderung. */
+  access: string;
+  area?: string;
+  /** `always`: Das iPhone fragt immer. `when_replacing`, `by_change`: Es entscheidet am Inhalt. */
+  confirmation: string;
+  schema: Record<string, unknown>;
+  /** Fehlt nur bei Aktionen, die der Server selbst beantwortet. */
+  result?: Record<string, unknown>;
+}
+
 export interface Contract {
   aktionen: {
     contract: number;
-    actions: {
-      id: string;
-      kind: string;
-      title: string;
-      summary: string;
-      channels: string[];
-      /** `area`: braucht den Bereich in `area`. */
-      access: string;
-      area?: string;
-      schema: Record<string, unknown>;
-      /** Fehlt nur bei Aktionen, die der Server selbst beantwortet. */
-      result?: Record<string, unknown>;
-    }[];
+    actions: ContractAction[];
     failure: Record<string, unknown>;
     journal_tags: { id: string; readable_by: string[] }[];
   };

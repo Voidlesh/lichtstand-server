@@ -92,6 +92,13 @@ test("Jede Funktion in public lehnt den Aufruf ab, nichts wird gebucht", async (
     p_payload: "",
     p_issued: new Date().toISOString(),
     p_connection: crypto.randomUUID(),
+    p_rights: 1,
+    p_action: "log_drink",
+    p_args: null,
+    p_fingerprint: "x",
+    p_undo: null,
+    p_state: "applied",
+    p_reason: null,
     event: { user: { user_metadata: { invite: code } } },
   };
   const functions = await sql`

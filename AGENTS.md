@@ -3,7 +3,7 @@
 - Kommentare und Doku deutsch und knapp, Bezeichner englisch.
 - Nie direkt auf `main` arbeiten, gemergt wird nur auf Ansage des Nutzers.
 - Stapel, Docker und Tests laufen in der CI, nie auf dem Live-Server.
-- Sperren in SQL immer in der Reihenfolge `accounts`, dann `requests`, `spend` oder `pairings`, `connections`.
+- Sperren in SQL immer in der Reihenfolge `accounts`, dann `requests`, `spend` oder `pairings`, `connections`, `changes`.
 - Eine gemergte Migration wird nicht mehr geändert, sondern durch eine neue ergänzt.
 
 | Regel | erzwungen durch |
@@ -23,6 +23,10 @@
 | Eine KI liest nur mit gültiger Verbindung und nur ihre Bereiche, beides wird bei jedem Aufruf neu gelesen | `requireConnection`, `mcp_test.ts`, Gegenprobe |
 | Trennen, Verkleinern und Löschen gehen auch gesperrt und mit ausgeschaltetem Schalter | `verbinden_test.ts`, `sync_test.ts`, Gegenprobe |
 | Bereiche speichert nur `save_area`, mit derselben Kontosperre wie `stop_sharing`. Es verlangt die aktuelle Freigabe-Nummer, jedes Beenden erhöht sie | `sync_test.ts`, Gegenprobe |
+| Ändern nur mit Schreibrecht für den Bereich, geprüft in der Werkzeugliste und noch einmal in SQL | `aendern_test.ts`, `unit/aendern_test.ts`, Gegenprobe |
+| Zustände einer Änderung laufen nur vorwärts, „ausgeführt“ sagt nur das iPhone | `report_change`, `aendern_test.ts`, Gegenprobe |
+| Endet ein Recht, verwirft ein Trigger auf `connections` Wartendes. Wer Änderungen anlegt, gibt `rights_number` vom Beginn mit | `aendern_test.ts` (jeder Weg, auch gleichzeitig), Gegenprobe |
+| Alkohol und Rauchen stehen in `body` nur mit lesbarem Journal: Erlaubnisliste `MARKERS` | `unit/aendern_test.ts`, `aendern_test.ts`, Gegenprobe |
 | Hinweise an die KI schreibt der Server, `guide` der App kommt nie durch | `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | `/verbinden` behält `Cross-Origin-Opener-Policy: unsafe-none`, sonst erfährt ChatGPT nichts von der Verbindung | `tests/seite` („Als Popup“), Gegenprobe |
 | Seite und Server erlauben dieselben Adressen | `unit/seite_test.ts` |

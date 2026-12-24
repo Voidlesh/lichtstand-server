@@ -3,7 +3,9 @@
 
 /** Die Teile von JSON-Schema, die der Vertrag benutzt. Ein Test meldet jeden weiteren. */
 export interface Schema {
-  type: string;
+  /** Fehlt nur neben `anyOf`. */
+  type?: string;
+  anyOf?: Schema[];
   description?: string;
   enum?: unknown[];
   pattern?: string;
@@ -24,8 +26,11 @@ export interface Schema {
  * geprüft, nicht durchsucht: „Glucosesirup“ ist ein Lebensmittel.
  */
 export function fits(value: unknown, schema: Schema, hidden: ReadonlySet<string> = new Set()): boolean {
+  if (schema.anyOf) return schema.anyOf.some((one) => fits(value, one, hidden));
   if (schema.enum && !schema.enum.includes(value)) return false;
   switch (schema.type) {
+    case "null":
+      return value === null;
     case "boolean":
       return typeof value === "boolean";
     case "integer":

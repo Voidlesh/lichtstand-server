@@ -14,7 +14,7 @@ interface Exercise {
 
 const LIMIT = 20;
 
-/** Wie `Muscle.name` und `Equipment.name` in der App. */
+/** Wie `Muscle.name` und `Equipment.name` in der App, nur zum Suchen. Die Antwort nennt Kennungen. */
 export const MUSCLES: Record<string, string> = {
   chest: "Brust",
   upperBack: "Oberer Rücken",
@@ -102,7 +102,7 @@ export function search({ query, muscle, equipment }: Json): Json {
     name,
     equipment,
     is_timed,
-    muscles: muscles.map((muscle) => MUSCLES[muscle]),
+    muscles,
   }));
   return { exercises, total: found.length };
 }

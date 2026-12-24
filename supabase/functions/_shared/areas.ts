@@ -26,6 +26,8 @@ export type AreaData = {
 export interface StoredArea {
   data: AreaData;
   updated_at: string;
+  /** Seit dieser Übertragung endete die Freigabe des Journals. */
+  journal_ended: boolean;
 }
 
 const held: Record<number, AreaContract> = AREAS;
@@ -90,13 +92,16 @@ export async function loadAreas(
   userId: string,
   names: string[],
 ): Promise<Map<string, StoredArea>> {
-  const result = await admin.from("areas").select("area, payload, updated_at").eq("user_id", userId).in(
+  const result = await admin.from("areas").select("area, payload, updated_at, journal_ended").eq(
+    "user_id",
+    userId,
+  ).in(
     "area",
     names,
   );
   const found = new Map<string, StoredArea>();
-  for (const { area, payload, updated_at } of unwrap(result)) {
-    found.set(area, { data: JSON.parse(await open(userId, area, payload)), updated_at });
+  for (const { area, payload, ...rest } of unwrap(result)) {
+    found.set(area, { data: JSON.parse(await open(userId, area, payload)), ...rest });
   }
   return found;
 }

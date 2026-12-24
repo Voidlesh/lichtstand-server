@@ -73,6 +73,9 @@ const AUDIENCE = "intern.set_audience(jsonb)";
 const SAVE = "public.save_area(uuid, text, integer, integer, timestamptz, bytea)";
 const STOP = "public.stop_sharing(uuid, text)";
 const COUNT = "intern.count_call(uuid, timestamptz)";
+const ADD = "intern.add_change(uuid, integer, uuid, text, text, bytea, text, text, timestamptz)";
+const REPORT = "public.report_change(uuid, uuid, text, text)";
+const DISCARD = "intern.discard_changes()";
 
 const probes: Probe[] = [
   {
@@ -594,7 +597,11 @@ const probes: Probe[] = [
     guard: "Verkleinerte Rechte gelten beim nächsten Aufruf",
     file: "verbinden",
     test: "Rechte ändern und Trennen",
-    ...editFile("mcp/mcp.ts", 'access === "area" && areas.includes(area!)', 'access === "area"'),
+    ...editFile(
+      "mcp/mcp.ts",
+      'return (kind === "read" ? areas : write_areas).includes(area!);',
+      "return true;",
+    ),
   },
   {
     guard: "Token von vor der Verbindung gelten nicht",
@@ -837,6 +844,260 @@ const probes: Probe[] = [
     ...editFile("../../seite/verbinden/verbinden.js", "if (!isAllowedTarget(target))", 'if (target === "")', {
       restart: false,
     }),
+  },
+  {
+    guard: "Ändernde Werkzeuge nur mit Schreibrecht",
+    file: "unit/aendern",
+    test: "Werkzeuge: Schreibrecht je Bereich",
+    ...editFile("mcp/mcp.ts", '(kind === "read" ? areas : write_areas)', "areas", { restart: false }),
+  },
+  {
+    guard: "undo_change und get_changes nur mit Schreibrecht",
+    file: "unit/aendern",
+    test: "Werkzeuge: Schreibrecht je Bereich",
+    ...editFile("mcp/mcp.ts", " && write_areas.length > 0;", ";", { restart: false }),
+  },
+  {
+    guard: "Die Datenbank prüft das Schreibrecht selbst",
+    file: "aendern",
+    test: "Ohne Schreibrecht",
+    ...edit(ADD, ["not v_area = any (v_connection.write_areas)", "false"]),
+  },
+  {
+    guard: "Zurücknehmen verlangt das Recht für den ursprünglichen Bereich",
+    file: "aendern",
+    test: "Schreibrecht gilt je Bereich",
+    ...edit(ADD, [
+      "not v_area = any (v_connection.write_areas)",
+      "p_undo is null and not v_area = any (v_connection.write_areas)",
+    ]),
+  },
+  {
+    guard: "Zurücknehmen nur für eigene Änderungen",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(ADD, [
+      "where connection_id = p_connection and starts_with(",
+      "where user_id = v_connection.user_id and starts_with(",
+    ]),
+  },
+  {
+    guard: "Höchstens eine Rücknahme je Änderung",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(ADD, ["where target = v_target.id and", "where false and"]),
+  },
+  {
+    guard: "Derselbe Aufruf ergibt dieselbe Änderung",
+    file: "aendern",
+    test: "Derselbe Aufruf mehrmals",
+    ...edit(ADD, ["and fingerprint = p_fingerprint", "and false"]),
+  },
+  {
+    guard: "Gleichzeitige Aufrufe warten aufeinander",
+    file: "aendern",
+    test: "Derselbe Aufruf mehrmals",
+    ...edit(ADD, [
+      "where user_id = (select user_id from public.connections where id = p_connection) for update;",
+      "where false;",
+    ], [
+      "from public.connections where id = p_connection for update;",
+      "from public.connections where id = p_connection;",
+    ], ["insert into public.changes (id", "perform pg_sleep(0.2); insert into public.changes (id"]),
+  },
+  {
+    guard: "Ein Auftrag von vor der Änderung der Rechte gilt nicht mehr",
+    file: "aendern",
+    test: "Ein Auftrag ist unterwegs",
+    ...edit(ADD, ["v_connection.rights_number <> p_rights", "false"]),
+  },
+  {
+    guard: "Ein Auftrag prüft unter der Sperre, ob die Verbindung noch besteht",
+    file: "aendern",
+    test: "Ein Auftrag ist unterwegs",
+    ...edit(ADD, ["or v_connection.revoked_at is not null", ""], [
+      "v_connection.rights_number <> p_rights",
+      "false",
+    ]),
+  },
+  {
+    guard: "Anlegen und Beenden sperren dieselbe Verbindung",
+    file: "aendern",
+    test: "Anlegen, Melden und Beenden gleichzeitig",
+    ...edit(ADD, [
+      "from public.connections where id = p_connection for update;",
+      "from public.connections where id = p_connection; perform pg_sleep(0.05);",
+    ]),
+  },
+  {
+    guard: "Trennen verwirft Wartendes",
+    file: "aendern",
+    test: "Trennen: Wartendes",
+    ...edit(DISCARD, ["delete from public.changes where", "delete from public.changes where false and"]),
+  },
+  {
+    guard: "DELETE /sync verwirft Wartendes",
+    file: "aendern",
+    test: "DELETE /sync: Wartendes",
+    ...edit(DISCARD, ["delete from public.changes where", "delete from public.changes where false and"]),
+  },
+  {
+    guard: "Verkleinern verwirft Wartendes",
+    file: "aendern",
+    test: "Rechte verkleinern: Wartendes",
+    ...edit(DISCARD, ["and not area = any (new.write_areas)", "and false"]),
+  },
+  {
+    guard: "Ende einer Freigabe verwirft Wartendes",
+    file: "aendern",
+    test: "Bereich nicht mehr freigeben",
+    ...edit(DISCARD, ["and not area = any (new.write_areas)", "and false"]),
+  },
+  {
+    guard: "Neu verbinden mit weniger Rechten verwirft Wartendes",
+    file: "aendern",
+    test: "Neu verbinden mit weniger",
+    ...edit(DISCARD, ["and not area = any (new.write_areas)", "and false"]),
+  },
+  {
+    guard: "Verworfenes wartet nie wieder",
+    file: "aendern",
+    test: "Rechte verkleinern: Wartendes",
+    ...edit(REPORT, ["then v_state = 'waiting'", "then v_state in ('waiting', 'discarded')"]),
+  },
+  {
+    guard: "Zustände laufen nur vorwärts",
+    file: "aendern",
+    test: "Zustände laufen nur vorwärts",
+    ...edit(REPORT, ["return 'closed';", "null;"]),
+  },
+  {
+    guard: "Meldungen gelten nur für das eigene Konto",
+    file: "aendern",
+    test: "Meldungen: nur feste",
+    ...edit(REPORT, ["where id = p_id and user_id = p_user", "where id = p_id"]),
+  },
+  {
+    guard: "Eine ausgeführte Rücknahme schließt die ursprüngliche Änderung",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(REPORT, ["and v_change.target is not null", "and false"]),
+  },
+  {
+    guard: "Eine Rücknahme macht aus abgelehnt nie zurückgenommen",
+    file: "aendern",
+    test: "Zurücknehmen: nur Eigenes",
+    ...edit(REPORT, ["and state <> 'rejected'", ""]),
+  },
+  {
+    guard: "Nach der Meldung ist der Inhalt gelöscht",
+    file: "aendern",
+    test: "Zustände laufen nur vorwärts",
+    ...statements(
+      "create function intern.probe() returns trigger language plpgsql as 'begin new.args := old.args; return new; end'; alter table public.changes drop constraint changes_check; create trigger probe before update of args on public.changes for each row execute function intern.probe()",
+      "drop trigger probe on public.changes; drop function intern.probe(); update public.changes set args = null where state <> 'waiting'; alter table public.changes add constraint changes_check check (args is null or state = 'waiting')",
+    ),
+  },
+  {
+    guard: "100 Änderungen am Tag",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [">= 100", ">= 101"]),
+  },
+  {
+    guard: "50 offene Änderungen",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [">= 50", ">= 51"]),
+  },
+  {
+    guard: "Verfallenes geht nicht mehr ans iPhone",
+    file: "aendern",
+    test: "Nach 7 Tagen verfallen",
+    ...edit("public.waiting_changes(uuid)", ["and intern.change_state(h, now()) = 'waiting'", ""]),
+  },
+  {
+    guard: "Der Nachtlauf löscht alte Änderungen",
+    file: "aendern",
+    test: "Nach 7 Tagen verfallen",
+    ...edit("intern.nightly(timestamptz)", [
+      "delete from public.changes where",
+      "delete from public.changes where false and",
+    ]),
+  },
+  {
+    guard: "Stufe ohne Ändern",
+    file: "aendern",
+    test: "Stufe ohne Ändern",
+    ...edit(STATE, [
+      "case when (intern.entitlement(c.user_id)).mcp_write then c.write_areas else '{}' end",
+      "c.write_areas",
+    ]),
+  },
+  {
+    guard: "Änderungen liegen verschlüsselt",
+    file: "aendern",
+    test: "Text aus der KI",
+    ...editFile(
+      "_shared/changes.ts",
+      "await seal(userId, placeOf(id), JSON.stringify(args))",
+      '"\\\\x" + [...new TextEncoder().encode(JSON.stringify(args))].map((b) => b.toString(16).padStart(2, "0")).join("")',
+    ),
+  },
+  {
+    guard: "Steuerzeichen in Aufträgen",
+    file: "aendern",
+    test: "Abgelehnt wird alles",
+    ...editFile("mcp/changes.ts", "  if (!isUndo) requireCleanTexts(args);\n", ""),
+  },
+  {
+    guard: "Unbekannte Felder in Aufträgen",
+    file: "unit/aendern",
+    test: "Aufrufe: ein fremdes Feld",
+    ...editFile(
+      "_shared/schema.ts",
+      "Object.hasOwn(properties, name) && fits(content, properties[name]!, hidden)",
+      "!Object.hasOwn(properties, name) || fits(content, properties[name]!, hidden)",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Gründe des iPhones sind feste Kennungen",
+    file: "aendern",
+    test: "Meldungen: nur feste",
+    ...editFile("sync/changes.ts", "|| !REPORTS[state]!.includes(reason)", ""),
+  },
+  {
+    guard: "Eine unlesbare Änderung hält die übrigen nicht auf",
+    file: "aendern",
+    test: "Eine unlesbare Änderung",
+    ...editFile("_shared/changes.ts", '      log("change_unreadable");', '      throw new Error("x");'),
+  },
+  {
+    guard: "Ohne Journal nur bekannte Einflüsse",
+    file: "unit/aendern",
+    test: "Biologisches Alter: ohne Journal",
+    ...editFile("mcp/filter.ts", "MARKERS.includes(name)", 'name !== "Alkohol"', { restart: false }),
+  },
+  {
+    guard: "Ende der Journal-Freigabe überholt das biologische Alter",
+    file: "aendern",
+    test: "Journal nicht mehr freigegeben",
+    ...statements(
+      "alter table public.accounts disable trigger note_journal_end",
+      "alter table public.accounts enable trigger note_journal_end",
+    ),
+  },
+  {
+    guard: "Die Seite nennt nach dem Trennen den nächsten Schritt",
+    file: "seite/seite",
+    test: "Fremdes Ziel",
+    ...editFile(
+      "../../seite/verbinden/verbinden.js",
+      "springt die Seite nicht dorthin. ${CHECK_CONNECTION} ${NEW_CODE}",
+      "springt die Seite nicht dorthin. ${CHECK_CONNECTION}",
+      { restart: false },
+    ),
   },
 ];
 

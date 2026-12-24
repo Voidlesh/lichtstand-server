@@ -259,6 +259,8 @@ testPage("Fremdes Ziel: Die Seite springt nicht, auch wenn der Server es nennt",
     await window.open(authorization);
     await window.submit(code);
     await window.expectHeading("Hier geht es nicht weiter");
+    // Auch nach dem Trennen muss klar sein, wie es weitergeht.
+    assertMatch(await page.locator("#text").innerText(), /trenne sie\. Tippe in Lichtstand auf „Neuer Code“/);
     if (target.startsWith("java")) await window.picture("22-unbekanntes-ziel");
     assertMatch(page.url(), /^http:\/\/127\.0\.0\.1:3000\/verbinden/);
   }

@@ -157,6 +157,14 @@ export class App {
     this.call(`connect/connections/${id}`, post({ areas, write_areas }, "PATCH"));
   disconnect = (id: string): Promise<Reply> => this.call(`connect/connections/${id}`, { method: "DELETE" });
 
+  changes = async (): Promise<Json[]> => {
+    const { status, body } = await this.call("sync/changes");
+    assertEquals(status, 200, JSON.stringify(body));
+    return body.changes;
+  };
+  report = (id: string, state: unknown, reason?: unknown): Promise<Reply> =>
+    this.call(`sync/changes/${id}`, post({ state, reason }));
+
   private sharing?: Record<string, number>;
 
   /** Beginn einer Freigabe: Diese Nummern schickt die App mit, bis sie wieder eine beginnt. */

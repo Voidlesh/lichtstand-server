@@ -1,6 +1,6 @@
 // Übertragung vom iPhone: nur, was der Vertrag beschreibt, nur verschlüsselt, und Löschen geht immer.
 import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
-import { setSwitch, sql, test } from "./_hilfe.ts";
+import { newAccount, setSwitch, sql, test } from "./_hilfe.ts";
 import type { Json } from "./_ki.ts";
 import { App, AREAS, callTool, connectAi, example, type Reply } from "./_verbinden.ts";
 
@@ -129,14 +129,16 @@ test("Schalter aus oder Konto gesperrt: Übertragen nicht, Löschen und Trennen 
 test("Pfade und Methoden", async () => {
   const app = await App.signedIn();
   expect(await app.call("sync/areas"), 404, "not_found");
-  expect(await app.call("sync/changes"), 404, "not_found");
+  expect(await app.call("sync/changes", { method: "POST", body: "{}" }), 405, "method_not_allowed");
+  expect(await app.call("sync/changes/1234"), 404, "not_found");
+  expect(await app.call(`sync/changes/${crypto.randomUUID()}`), 405, "method_not_allowed");
   expect(await app.call("sync/areas/sleep/x"), 404, "not_found");
   expect(await app.call("sync/areas/sleep"), 405, "method_not_allowed");
   expect(await app.call("sync", { method: "PUT", body: "{}" }), 405, "method_not_allowed");
   expect(await app.call("sync/areas/sleep", { method: "PUT", body: "{kaputt" }), 400, "invalid_request");
 });
 
-for (const path of ["sync/areas/sleep", "sync"]) {
+for (const path of ["sync/areas/sleep", "sync", "account"]) {
   // Das lokale Gateway reicht die Anfrage erst weiter, wenn sie ganz da ist, also erst nach dem Löschen.
   test(`Langsames Hochladen, dazwischen DELETE /${path}: danach liegt nichts da`, async () => {
     const app = await App.signedIn();
@@ -155,6 +157,10 @@ for (const path of ["sync/areas/sleep", "sync"]) {
     await writer.close();
 
     const refused = await upload;
+    if (path === "account") {
+      expect(refused, 401, "unauthorized");
+      return assertEquals(await stored(app), []);
+    }
     assertEquals([refused.status, refused.body], [409, { type: "error", code: "sharing_stopped" }]);
     expect(await app.put("sleep", data), 409, "sharing_stopped", "auch beim Wiederholen");
     assertEquals(await stored(app), []);
@@ -196,6 +202,16 @@ test("Hochladen und Löschen gleichzeitig: nie bleibt etwas liegen, keine Verkle
       sql`select public.save_area(${app.session.userId}, 'sleep', ${sleep!}, 1, now(), '\\x00') as ok`;
     await Promise.all([save(), save(), sql`select public.stop_sharing(${app.session.userId})`, save()]);
     assertEquals(await stored(app), [], `Runde ${round}`);
+  }
+});
+
+test("Hochladen und Konto löschen gleichzeitig: nie bleibt etwas liegen", async () => {
+  for (let round = 0; round < 10; round++) {
+    const user = await newAccount();
+    const save = () => sql`select public.save_area(${user}, 'sleep', 1, 1, now(), '\\x00') as ok`;
+    await Promise.all([save(), save(), sql`delete from auth.users where id = ${user}`, save()]);
+    const [left] = await sql`select count(*) as n from public.areas where user_id = ${user}`;
+    assertEquals([left!.n, (await save())[0]!.ok], [0, false], `Runde ${round}`);
   }
 });
 

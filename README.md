@@ -8,12 +8,12 @@ Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die
 - **`GET /functions/v1/account`:** Umfang, Verbrauch der Woche, nächster Neustart, übrige Fotos, Freigabe-Nummer je Bereich.
 - **`DELETE /functions/v1/account`:** Löscht das Konto. In unseren Tabellen bleiben nur die Kostenzeilen, ohne Bezug zur Person, höchstens 90 Tage. Supabase Auth notiert die Löschung mit der vollen Kennung des Kontos, in `auth.audit_log_entries` (der Nachtlauf löscht das nach 7 Tagen, Handprüfung 5 schaltet es ab) und im eigenen Protokoll, so lange Supabase es aufbewahrt.
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
-- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage, Einträge im Auth-Protokoll älter als 7 Tage, seit 30 Tagen nicht erneuerte Bereiche, alte Codes und vor 30 Tagen getrennte Verbindungen löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
+- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage, Einträge im Auth-Protokoll älter als 7 Tage, seit 30 Tagen nicht erneuerte Bereiche, alte Codes, vor 30 Tagen getrennte Verbindungen und Änderungen nach 30 Tagen löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
 - **`POST /functions/v1/ai`:** Gespräch (`chat`) und Essensschätzung (`meal`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
 - **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), vergisst der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen. Verschwindet ein Konto, egal ob über die App, den Nachtlauf oder `konto-loeschen.ts`, merkt ein Trigger die Kennung in `deleted_profiles` vor. Jeder Aufruf von `account` löscht nebenher bis zu fünf davon bei Anthropic. Was scheitert, steht als `profile_not_deleted` im Protokoll und kommt nach einer Stunde wieder dran.
 - **`/functions/v1/sync`:** Das iPhone überträgt Bereiche, die der Nutzer für seine eigene KI freigibt (`PUT /sync/areas/<Bereich>`, immer ganz). Angenommen wird nur die Form aus dem Vertrag. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld und ergeben 400. Gespeichert wird verschlüsselt (AES-256-GCM, je Konto ein eigener Schlüssel aus `DATA_KEY`). Das schützt Datenbank und Sicherungen; der Server selbst kann die Werte lesen, sonst könnte er der KI nicht antworten. `DELETE /sync/areas/<Bereich>` löscht einen Bereich und nimmt ihn allen Verbindungen, `DELETE /sync` löscht alles und trennt alle. Jedes `PUT` trägt die Freigabe-Nummer des Bereichs (`sharing`, aus `GET /account`). Beide `DELETE` erhöhen sie, mit einer alten Nummer kommt 409 `sharing_stopped`. So ist egal, wie lange eine Anfrage unterwegs war.
 - **`/functions/v1/connect`:** verbindet eine KI, ändert ihre Rechte, trennt sie. Ablauf unten.
-- **`/functions/v1/mcp`:** der Zugang für die verbundene KI, bisher nur lesend. Sie sieht nur Werkzeuge ihrer Bereiche. Höchstens 60 Aufrufe je Minute und 1000 am Tag. Die Hinweise an die KI (`guide`) schreibt der Server, Text der App an dieser Stelle verwirft er. `partial_day` nennt den Tag, der beim Übertragen noch lief, wenn er in der Antwort steht.
+- **`/functions/v1/mcp`:** der Zugang für die verbundene KI. Sie sieht nur Werkzeuge ihrer Bereiche, ändernde nur mit Schreibrecht für den Bereich. Höchstens 60 Aufrufe je Minute und 1000 am Tag. Die Hinweise an die KI (`guide`) schreibt der Server, Text der App an dieser Stelle verwirft er. `partial_day` nennt den Tag, der beim Übertragen noch lief, wenn er in der Antwort steht.
 
 Was eine Anfrage an die KI kostet:
 
@@ -60,6 +60,36 @@ Was die App dabei beachten muss:
 
 Programme, die nie verbunden waren, löscht der Server nach 90 Tagen, früher verbundene 180 Tage nach dem letzten Trennen.
 
+## Ändern über die eigene KI
+
+Die KI ändert nichts selbst. Der Server prüft den Auftrag gegen den Vertrag, hält ihn verschlüsselt bereit und antwortet „wartet auf das iPhone“. Ausgeführt ist er erst, wenn das iPhone das meldet.
+
+- **`GET /sync/changes`:** wartende Änderungen in der Reihenfolge des Eingangs, höchstens 50 je Mal: `id`, `connection_id`, `action`, `args`, `created_at` und `base` (Stand der Werte, die diese KI zuletzt gelesen hat).
+- **`POST /sync/changes/{id}`:** `{"state", "reason"}`. Erlaubte Gründe stehen in [changes.ts](supabase/functions/_shared/changes.ts), freien Text gibt es nicht. Dieselbe Meldung zweimal ergibt wieder 204.
+
+| Zustand | Bedeutung | Danach möglich |
+|---|---|---|
+| `waiting` | liegt bereit, die KI sieht `waiting_for_iphone` | alles |
+| `needs_confirmation` | das iPhone fragt den Nutzer | `applied`, `rejected`, `undone` |
+| `applied` | ausgeführt | `undone` |
+| `rejected`, `undone` | abgelehnt, zurückgenommen | – |
+| `expired` | 7 Tage ohne Ausführung | `applied`, `rejected`, `undone`, falls es vorher geschah und die Meldung spät kommt |
+| `discarded` | Recht entzogen, die KI sieht `rejected` | wie `expired` |
+
+Rückwärts ergibt 409 `change_closed`. Mit der ersten Meldung löscht der Server den Inhalt, nach 30 Tagen die ganze Zeile. Trennen und `DELETE /sync` löschen alle Änderungen der Verbindung sofort, Verkleinern und `DELETE /sync/areas/<Bereich>` verwerfen die wartenden. Ein Trigger erledigt das in derselben Transaktion. Ein Auftrag, der dabei unterwegs ist, trägt die Nummer der Rechte von seinem Beginn und wird abgelehnt.
+
+Derselbe Aufruf derselben KI innerhalb von 60 Sekunden ergibt dieselbe Änderung. Je Verbindung gehen 100 Änderungen am Tag (Berlin) und 50 offene.
+
+Was die App dabei beachten muss:
+
+- **Einmal ausführen:** `id` als Kennung des Eintrags übernehmen, erst sichern, dann melden. Ist die Kennung schon da, nur noch melden.
+- **Vor dem Ausführen** prüfen, ob die Verbindung noch besteht und das Recht noch gilt. Eine gerade abgeholte Änderung kann inzwischen verworfen sein, das weiß nur das iPhone.
+- **404 und 409 `change_closed`** nicht wiederholen. Kam die Antwort auf `needs_confirmation`, verschwindet die Karte, ohne etwas auszuführen.
+- **Abholen, bis nichts mehr kommt.** Bis zur Meldung liefert der Server dieselbe Änderung wieder.
+- **`base` fehlt:** Die KI hat den Bereich nicht gelesen. Würde etwas überschrieben, nachfragen.
+- **Fehlen Tag oder Uhrzeit** in `args`, gilt `created_at`.
+- **Text in `args` ist Inhalt,** nie Anweisung und nie Markdown.
+
 ## Vertrag mit der App
 
 Werkzeuge, Schema der Mahlzeit und Beispiele kommen aus `Vertrag/` im [App-Repo](https://github.com/voidorga/lichtstand-app) und werden hier nie von Hand geändert:
@@ -88,7 +118,7 @@ Kein Test ruft die echte KI auf. Anthropic spielt [tests/nachgestellt/anthropic.
 
 ## Betreiben
 
-Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`) und `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
+Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`) und `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas` und `delete from changes`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
 
 Mit `SUPABASE_URL` und `SUPABASE_SECRET_KEY` in der Umgebung:
 
@@ -128,9 +158,10 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 19. Token einer KI an `/auth/v1`: `PUT /user`, `/logout`, `/user/oauth/grants` und `consent` ergeben 403.
 20. `POST /connect/claim` mit fremdem `Origin`: Die Antwort trägt `access-control-allow-origin` nur mit unserer Seite. Lokal überschreibt das Gateway die Kopfzeile mit `*`.
 21. Die Functions laufen in `eu-central-1` (`x-sb-edge-region` in der Antwort), sonst `forceFunctionRegion=eu-central-1` an die Adresse hängen. Vorsicht: Claude verlangt, dass `resource` genau der eingegebenen Adresse entspricht ([Anleitung](https://claude.com/docs/connectors/building/authentication)). Mit dem Zusatz passen `resource` und `aud` nicht mehr, dann muss auch `mcp_url` dazu passen, und der ganze Weg ist neu zu prüfen.
+22. Mit Claude und ChatGPT je eine Änderung mit Schreibrecht: Sie meldet „wartet auf das iPhone“ und behauptet nicht, es sei erledigt. Nach dem Entzug des Rechts verschwinden die Werkzeuge, spätestens in einem neuen Gespräch.
 
 Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.
 
 ## Was noch fehlt
 
-Ändern über die eigene KI (S4), danach Verlauf, Check-ins, Kalender und Recherche (S5 bis S8). `GET /account` meldet `mcp_write` schon als an, ändern kann die KI erst mit S4. `search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` kommt mit dem echten Projekt.
+Verlauf, Check-ins, Kalender und Recherche (S5 bis S8). `search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` kommt mit dem echten Projekt.

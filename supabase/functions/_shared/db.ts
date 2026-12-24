@@ -6,9 +6,20 @@ import type { AccountState, RequestKind, Usage } from "./quota.ts";
 export interface ConnectionState {
   id: string;
   areas: string[];
+  write_areas: string[];
+  /** Steigt mit jeder Änderung der Rechte. */
+  rights_number: number;
+  /** Eigene Änderungen, die noch nicht übernommen sind. */
+  pending: number;
   /** Schalter `mcp` aus oder Konto gesperrt. */
   paused: boolean;
 }
+
+/** Angenommen, schon vorhanden (`repeated`) oder der Grund, warum nicht. */
+export type AddedChange =
+  | { id: string; state: string; reason: string | null; repeated: boolean }
+  | { code: "too_many"; wait: number }
+  | { code: string; wait?: undefined };
 
 /** Nur was unsere Functions wirklich ansprechen. Jede Migration ergänzt hier ihre Tabellen. */
 type Database = {
@@ -33,6 +44,7 @@ type Database = {
           schema: number;
           payload: string;
           updated_at: string;
+          journal_ended: boolean;
         };
         Insert: never;
         Update: never;
@@ -137,6 +149,48 @@ type Database = {
       };
       /** Wartezeit in Sekunden, 0 heißt erlaubt, null getrennt. */
       count_call: { Args: { p_connection: string }; Returns: number | null };
+      note_read: { Args: { p_connection: string; p_area: string; p_as_of: string }; Returns: undefined };
+      add_change: {
+        Args: {
+          p_connection: string;
+          p_rights: number;
+          p_id: string;
+          p_action: string;
+          p_area: string | null;
+          p_args: string | null;
+          p_fingerprint: string | null;
+          p_undo: string | null;
+        };
+        Returns: AddedChange;
+      };
+      own_changes: {
+        Args: { p_connection: string };
+        Returns: {
+          id: string;
+          action: string;
+          target: string | null;
+          state: string;
+          reason: string | null;
+          created_at: string;
+        }[];
+      };
+      waiting_changes: {
+        Args: { p_user: string };
+        Returns: {
+          id: string;
+          connection_id: string;
+          action: string;
+          /** Fehlt nur bei einer Rücknahme, dann steht `target` da. */
+          args: string | null;
+          target: string | null;
+          base: string | null;
+          created_at: string;
+        }[];
+      };
+      report_change: {
+        Args: { p_user: string; p_id: string; p_state: string; p_reason: string | null };
+        Returns: "ok" | "not_found" | "closed";
+      };
       unused_clients: { Args: Record<never, never>; Returns: string[] };
     };
   };
