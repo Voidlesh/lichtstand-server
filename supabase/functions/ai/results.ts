@@ -35,18 +35,27 @@ function isOverview(value: unknown, contract: Contract, hidden: Set<string>): bo
   return schema !== undefined && fits(value, schema, hidden);
 }
 
+/** Das JSON in einem Ausschnitt. Mehrere Objekte mit Text dazwischen zählen einzeln, `{}` in einer Notiz zählt nicht. */
+function jsonIn(part: string): unknown[] {
+  const one = parsed(part);
+  if (one !== undefined) return [one];
+  const several = parsed(`[${part.replace(/\}[^{}"]*\{/g, "},{")}]`) as unknown[] | undefined;
+  return several?.filter((value) => JSON.stringify(value) !== "{}") ?? [];
+}
+
 /**
  * Textblock der App vor der ersten Frage. JSON darin, als ganzer Block oder in einer Zeile, muss die Übersicht
  * sein. JSON ohne Feldnamen („[1]“ in einer Notiz) ist nur Text.
  */
 export function isAllowedContext(text: string, contracts: Contract[]): boolean {
   const hidden = hiddenIn(contracts);
+  const overview = (value: unknown) => contracts.some((contract) => isOverview(value, contract, hidden));
+  // Zuerst als Ganzes: Eine einzelne Liste in der Übersicht sähe unten aus wie JSON für sich.
+  if (overview(parsed(text))) return true;
   return [text, ...text.split("\n")].every((part) =>
     ["{}", "[]"].every(([open, close]) => {
       const json = part.slice(part.indexOf(open!), part.lastIndexOf(close!) + 1);
-      if (!/"\s*:/.test(json)) return true;
-      const value = parsed(json);
-      return value === undefined || contracts.some((contract) => isOverview(value, contract, hidden));
+      return !/"\s*:/.test(json) || jsonIn(json).every(overview);
     })
   );
 }

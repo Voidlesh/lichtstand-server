@@ -1450,7 +1450,7 @@ const probes: Probe[] = [
     guard: "Alte Übersicht zählt gegen jede gehaltene Fassung",
     file: "unit/ki",
     test: "Nach einem Update",
-    ...editFile("ai/results.ts", "|| contracts.some(", "|| contracts.slice(-1).some(", { restart: false }),
+    ...editFile("ai/results.ts", "=> contracts.some(", "=> contracts.slice(-1).some(", { restart: false }),
   },
   {
     guard: "Alte Werkzeugnamen bleiben im Verlauf erlaubt",
@@ -1493,6 +1493,23 @@ const probes: Probe[] = [
     ...editFile("ai/results.ts", "new Set(contracts.flatMap(", "new Set(contracts.slice(0, 1).flatMap(", {
       restart: false,
     }),
+  },
+  {
+    guard: "Übersicht mit nur einer Liste geht durch",
+    file: "unit/ki",
+    test: "Übersicht: Jede Auswahl",
+    ...editFile("ai/results.ts", "if (overview(parsed(text))) return true;", "", { restart: false }),
+  },
+  {
+    guard: "Mehrere Objekte in einer Zeile werden einzeln geprüft",
+    file: "unit/ki",
+    test: "Übersicht: Jede Auswahl",
+    ...editFile(
+      "ai/results.ts",
+      "if (one !== undefined) return [one];",
+      "return one === undefined ? [] : [one];",
+      { restart: false },
+    ),
   },
   {
     guard: "Entfernte Einheit nicht noch einmal ändern",

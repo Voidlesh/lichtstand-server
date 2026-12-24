@@ -538,6 +538,51 @@ Deno.test("Übersicht vor der ersten Frage wird geprüft, die Frage selbst ist f
   }
 });
 
+Deno.test("Übersicht: Jede Auswahl an Bereichen geht durch, anderes JSON daneben nicht", () => {
+  const contracts = [HELD[NEWEST]!];
+  const allowed = (text: string) => isAllowedContext(text, contracts);
+  const full: string = example("anfrage-erste-frage.json").messages[0].content[1].text;
+  const { areas, ...rest } = JSON.parse(full);
+  const names = Object.keys(areas);
+  const overview = (chosen: string[]) =>
+    JSON.stringify({ ...rest, areas: Object.fromEntries(chosen.map((name) => [name, areas[name]])) });
+  const wrong: string[] = [];
+  for (let choice = 1; choice < 2 ** names.length; choice++) {
+    const chosen = names.filter((_, at) => choice & 2 ** at);
+    if (!allowed(overview(chosen))) wrong.push(chosen.join("+"));
+  }
+  assertEquals([names.length, wrong], [9, []]);
+
+  const other = '{"glucose":5}';
+  // Mit einer Liste, mit mehreren und ohne.
+  for (const good of [overview(["sleep", "recovery"]), full, overview(["sleep"])]) {
+    for (
+      const bad of [
+        JSON.stringify({ ...JSON.parse(good), cycle_day: 3 }),
+        ...[other, `[${other}]`, `[${other},${other}]`].flatMap((json) =>
+          [" ", "\n", " und "].flatMap((gap) => [good + gap + json, json + gap + good])
+        ),
+      ]
+    ) assertFalse(allowed(bad), bad);
+    for (const note of ["mag {Klammern}, [1] und {}", "{}", "[]", "{a} {b}", "[1] [2]", "} {"]) {
+      assert(allowed(`${full}\nGemerkt: ${note}`), note);
+    }
+  }
+  for (
+    const bad of [
+      JSON.stringify(areas.recovery.parts),
+      `[${other},"x",${other}]`,
+      `${other} {"a":1}`,
+      `${other}{"a":1}`,
+      `Werte: ${other}, dann {"a":1}.`,
+      `Notiz {} ${other}`,
+    ]
+  ) assertFalse(allowed(bad), bad);
+  for (const note of ["mag {Klammern}, [1] und {}", "{} {}", 'sagt "ja": {gern} {oft}', "[Stand: heute]"]) {
+    assert(allowed(note), note);
+  }
+});
+
 Deno.test("Foto: Maße aus dem Kopf, ohne das ganze Bild zu dekodieren", () => {
   const decode = globalThis.atob;
   let decoded = 0;
