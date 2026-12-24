@@ -110,7 +110,7 @@ deno task stand                 # läuft in der CI: dasselbe, und dass eine Abwe
 
 Die Nummer allein genügt nicht, sie blieb schon einmal bei verschiedenem Inhalt gleich. Deshalb vergleicht `stand` den Inhalt, und `unit/ki_test.ts` („App: …“) schickt Antworten, wie die App sie baut, durch die echte Prüfung.
 
-Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln („1.1“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
+Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „1.2“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
 
 ## Testen
 

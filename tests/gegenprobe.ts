@@ -497,6 +497,20 @@ const probes: Probe[] = [
     ...editFile("ai/prompts/chat.md", " unter 0800 111 0 111", "", { restart: false }),
   },
   {
+    guard: "Vergiftung steht als Notfall in den Regeln",
+    file: "unit/ki",
+    test: "Regeln nennen Vergiftung",
+    ...editFile("ai/prompts/chat.md", "den Notruf 112. Das gilt auch", "eine Arztpraxis. Das gilt auch", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Im Notfall kommt die 112 vor dem Werkzeug",
+    file: "unit/ki",
+    test: "Regeln: Bei jedem Notfall",
+    ...editFile("ai/prompts/chat.md", ", ohne vorher ein Werkzeug zu nutzen", "", { restart: false }),
+  },
+  {
     guard: "Zu alte Fassung wird abgelehnt",
     file: "unit/ki",
     test: "Ältere Fassung",
