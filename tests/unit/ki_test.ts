@@ -302,11 +302,11 @@ Deno.test("Foto: Maße aus dem Kopf, ohne das ganze Bild zu dekodieren", () => {
   assertFalse(isPhoto("/9j/" + "////".repeat(1_000)), "nur Füllbytes");
 });
 
-Deno.test("Kosten 0 nur, wenn das Modell sicher nicht lief", () => {
+Deno.test("Kosten 0 nur bei Ablehnung und gewöhnlicher Störung", () => {
   const refused = (status: number | undefined) =>
     wasRefusedByApi(new APIError(status, undefined, undefined, new Headers()));
-  assertEquals([400, 402, 429, 499, 529].map(refused), Array(5).fill(true));
-  assertEquals([undefined, 500, 502, 503, 504].map(refused), Array(5).fill(false));
+  assertEquals([400, 402, 429, 499, 500, 529].map(refused), Array(6).fill(true));
+  assertEquals([undefined, 502, 503, 504].map(refused), Array(4).fill(false));
 });
 
 Deno.test("Regeln erklären die Zeichen der App und stehen über dem Ton", () => {

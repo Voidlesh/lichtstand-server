@@ -1,6 +1,7 @@
 // Baut den Aufruf bei Anthropic. Kein `thinking`, keine Sampling-Werte, kein erzwungenes Werkzeug: alles davon ergibt 400.
 import type Anthropic from "@anthropic-ai/sdk";
 import { assistantTools } from "../_shared/catalog.ts";
+import type { Attribution } from "../_shared/profile.ts";
 import { chatSystem, mealSystem } from "./prompts.ts";
 import type { Question } from "./question.ts";
 
@@ -15,9 +16,12 @@ export const LIMITS = {
   meal: { countFromBytes: 4_000, maxInput: 8_000 },
 } as const;
 
-export function callParams(question: Question, profile: string | null): CallParams {
+export function callParams(question: Question, { profile, pseudonym }: Attribution): CallParams {
   const { model, contract } = question;
-  const attribution = profile ? { user_profile_id: profile } : {};
+  const attribution = {
+    metadata: { user_id: pseudonym },
+    ...(profile ? { user_profile_id: profile } : {}),
+  };
   if (question.kind === "meal") {
     return {
       model,

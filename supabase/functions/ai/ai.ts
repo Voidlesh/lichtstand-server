@@ -1,7 +1,7 @@
 // POST /ai: Gespräch und Essensschätzung. Reservieren, dann aufrufen, dann abschließen.
 import { requireApp } from "../_shared/auth.ts";
 import { ApiError } from "../_shared/http.ts";
-import { profileOf } from "../_shared/profile.ts";
+import { attributionOf } from "../_shared/profile.ts";
 import { beginRequest } from "../_shared/quota.ts";
 import { answer } from "./answer.ts";
 import { readQuestion } from "./question.ts";
@@ -12,8 +12,8 @@ export async function ai(req: Request): Promise<Response> {
 
   const { userId, admin } = await requireApp(req);
   const question = await readQuestion(req);
-  const profile = await profileOf(admin, userId);
+  const attribution = await attributionOf(admin, userId);
   const { kind, model, newImages } = question;
   const requestId = await beginRequest(admin, userId, kind, model, newImages);
-  return answer({ admin, userId, requestId, profile, question });
+  return answer({ admin, userId, requestId, attribution, question });
 }

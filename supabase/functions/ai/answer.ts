@@ -12,7 +12,7 @@ import { inBackground } from "../_shared/background.ts";
 import type { Admin } from "../_shared/db.ts";
 import { ApiError, errorBody } from "../_shared/http.ts";
 import { type AnswerEnd, errorType, log } from "../_shared/log.ts";
-import { forgetUnknownProfile } from "../_shared/profile.ts";
+import { type Attribution, forgetUnknownProfile } from "../_shared/profile.ts";
 import { accountState, finishRequest } from "../_shared/quota.ts";
 import { Call, total } from "./bill.ts";
 import type { Question } from "./question.ts";
@@ -28,7 +28,7 @@ interface Job {
   admin: Admin;
   userId: string;
   requestId: string;
-  profile: string | null;
+  attribution: Attribution;
   question: Question;
 }
 
@@ -71,7 +71,7 @@ class Running {
   #anthropicId: string | null = null;
 
   constructor(readonly job: Job) {
-    this.#params = callParams(job.question, job.profile);
+    this.#params = callParams(job.question, job.attribution);
     this.#timer = setTimeout(() => {
       this.#timedOut = true;
       this.#stop.abort();
@@ -94,7 +94,7 @@ class Running {
     const { kind, textBytes } = this.job.question;
     const { countFromBytes, maxInput } = LIMITS[kind];
     if (textBytes < countFromBytes) return;
-    const { input_tokens } = await this.#withProfile(({ max_tokens: _, ...params }) =>
+    const { input_tokens } = await this.#withProfile(({ max_tokens: _, metadata: __, ...params }) =>
       this.#client.messages.countTokens(params, { signal: this.#stop.signal })
     );
     if (input_tokens > maxInput) throw new ApiError("conversation_too_long");

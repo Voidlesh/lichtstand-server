@@ -388,12 +388,12 @@ const probes: Probe[] = [
     ...editFile("ai/photo.ts", "Math.ceil((at + count) / 3) * 4", "undefined", { restart: false }),
   },
   {
-    guard: "Nach 500 und 504 bleibt die Reservierung",
+    guard: "Nach 504 bleibt die Reservierung",
     file: "ki",
-    test: "500 und 504",
+    test: "Fünf Störungen",
     ...editFile(
       "_shared/anthropic.ts",
-      "return caught.status < 500 || caught.status === 529;",
+      "return caught.status <= 500 || caught.status === 529;",
       "return true;",
     ),
   },
@@ -446,6 +446,18 @@ const probes: Probe[] = [
     ...editFile("ai/question.ts", "if (body.revision !== revision)", 'if (body.revision === "")'),
   },
   {
+    guard: "Störungen brauchen die Woche nicht auf",
+    file: "ki",
+    test: "Fünf Störungen",
+    ...editFile("_shared/anthropic.ts", "caught.status <= 500", "caught.status < 500"),
+  },
+  {
+    guard: "Anthropic bekommt nicht die Kennung des Kontos",
+    file: "ki",
+    test: "metadata.user_id",
+    ...editFile("_shared/profile.ts", "pseudonym: row.anthropic_pseudonym", "pseudonym: userId"),
+  },
+  {
     guard: "Anfragen tragen das Profil des Kontos",
     file: "ki",
     test: "Gespräch: Aufruf",
@@ -455,7 +467,7 @@ const probes: Probe[] = [
     guard: "Ein vorhandenes Profil wird nicht neu angelegt",
     file: "profil",
     test: "Profil entsteht einmal",
-    ...editFile("_shared/profile.ts", "if (await profileOf(admin, userId)) return;", ""),
+    ...editFile("_shared/profile.ts", "if ((await attributionOf(admin, userId)).profile) return;", ""),
   },
   {
     guard: "TelefonSeelsorge steht in den Regeln",

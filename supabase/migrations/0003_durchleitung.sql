@@ -1,3 +1,6 @@
+-- Zufällige Kennung für Anthropic (metadata.user_id). Sie verrät nichts über das Konto, auch nicht dessen Kennung.
+alter table public.accounts add column anthropic_pseudonym uuid not null default gen_random_uuid();
+
 -- Nachtlauf: Scheitert ein Schritt, laufen die anderen trotzdem. Ins Protokoll kommt nur der SQLSTATE,
 -- weil der Fehlertext Werte aus Zeilen enthalten kann.
 create or replace function intern.nightly(p_now timestamptz) returns void

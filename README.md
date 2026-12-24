@@ -10,15 +10,15 @@ Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
 - **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage und Einträge im Auth-Protokoll älter als 7 Tage löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
 - **`POST /functions/v1/ai`:** Gespräch (`chat`) und Essensschätzung (`meal`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
-- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), löscht der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen.
+- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), löscht der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen.
 
 Was eine Anfrage an die KI kostet:
 
 | Ende | Gebucht |
 |---|---|
 | fertig, abgelehnt (`refusal`) oder zu lang (`max_tokens`) | die gemeldeten Zahlen |
-| Ablehnung von Anthropic vor dem Strom (4xx, 529) | 0 |
-| 500 oder 504 vor dem Strom | die Reservierung bleibt stehen, ob Anthropic berechnet, ist unbekannt |
+| Ablehnung oder Störung bei Anthropic vor dem Strom (4xx, 500, 529) | 0 |
+| 504 vor dem Strom | die Reservierung bleibt stehen, ob Anthropic berechnet, ist unbekannt |
 | App legt auf, Zeitgrenze (130 s) oder Abriss mitten in der Antwort | gemeldete Eingabe und Höchstlänge der Ausgabe |
 | keine Meldung von Anthropic | die Reservierung bleibt stehen |
 
@@ -84,7 +84,7 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 
 11. Beide Functions lassen sich veröffentlichen, und `ai` findet `chat.md`: Eine Frage wird beantwortet.
 12. In der Claude Console ist eine eigene Monatsgrenze gesetzt. Ihr Fehler hat keinen Code, der Server erkennt ihn am Text der Anleitung ([anthropic.ts](supabase/functions/_shared/anthropic.ts)).
-13. Nach dem ersten `GET /account` steht in `accounts.anthropic_profile` eine Kennung. Laut [Anleitung](https://platform.claude.com/docs/en/manage-claude/user-profiles/attribute-requests) braucht das Anlegen einen Zugang über Workload Identity Federation oder OAuth mit `workspace:developer`. Mit einem gewöhnlichen API-Schlüssel bleibt das Feld vielleicht leer: Der Assistent geht dann trotzdem, aber eine Sperre träfe alle Konten.
+13. Nach dem ersten `GET /account` steht in `accounts.anthropic_profile` eine Kennung. Laut [Anleitung](https://platform.claude.com/docs/en/manage-claude/user-profiles/attribute-requests) braucht das Anlegen einen Zugang über Workload Identity Federation oder OAuth mit `workspace:developer`. Mit einem gewöhnlichen API-Schlüssel bleibt das Feld vielleicht leer: Der Assistent geht dann trotzdem, und Anthropic kann ein Konto nur noch an der zufälligen Kennung in `metadata.user_id` unterscheiden.
 14. Mit echtem Schlüssel, nur mit Levis OK und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
 
 Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.

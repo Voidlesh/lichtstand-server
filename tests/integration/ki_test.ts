@@ -3,7 +3,7 @@
 // USAGE bei Sonnet:  2 100 × 2 + 1 000 × 2,50 + 5 000 × 0,10 + 88 × 10 = 4 200 + 2 500 + 500 + 880 = 8 080
 // USAGE bei Opus:    2 100 × 4 + 1 000 × 5    + 5 000 × 0,20 + 88 × 20 = 8 400 + 5 000 + 1 000 + 1 760 = 16 160
 // Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
-import { assert, assertEquals, assertFalse } from "@std/assert";
+import { assert, assertEquals, assertFalse, assertMatch, assertNotEquals } from "@std/assert";
 import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";
 import { callFunction, newSession, setSwitch, spendTotal, sql, test, until } from "./_hilfe.ts";
 import { ask, assistantMessage, chat, image, jpeg, type Json, meal, say, send, testAi } from "./_ki.ts";
@@ -46,6 +46,7 @@ testAi("Gespräch: Aufruf wie vorgesehen, Strom unverändert, richtig gebucht", 
   assertEquals(Object.keys(body).sort(), [
     "max_tokens",
     "messages",
+    "metadata",
     "model",
     "output_config",
     "stream",
@@ -155,17 +156,30 @@ testAi("Fehler vor dem Strom: richtiger Code, nichts gebucht, kein fremder Text"
   await booked(...cases.map((): [string, number] => ["done", 0]));
 });
 
-testAi("500 und 504: Kosten unbekannt, die Reservierung bleibt", async (anthropic) => {
-  const sessions = await Promise.all([newSession(), newSession()]);
+testAi("Fünf Störungen (500) kosten nichts, nach 504 bleibt die Reservierung", async (anthropic) => {
+  const { token } = await newSession();
   anthropic.replies = [
-    { status: 500, type: "api_error", message: "GEHEIM-500" },
+    ...Array(5).fill({ status: 500, type: "api_error", message: "GEHEIM-500" }),
     { status: 504, type: "timeout_error", message: "GEHEIM-504" },
   ];
-  for (const { token } of sessions) {
+  for (let i = 0; i < 6; i++) {
     const { status, last } = await ask(token, chat());
     assertEquals([status, last], [502, { type: "error", code: "unavailable" }]);
+    // Gebucht wird nach der Antwort. Mit zwei offenen Anfragen käme sonst "busy".
+    if (i < 5) await booked(...Array(i + 1).fill(["done", 0]));
   }
-  await booked(["open", RESERVED], ["open", RESERVED]);
+  await booked(...Array(5).fill(["done", 0]), ["open", RESERVED]);
+});
+
+testAi("metadata.user_id: zufällig, je Konto fest, nicht die Kennung des Kontos", async (anthropic) => {
+  const [one, two] = await Promise.all([newSession(), newSession()]);
+  for (const { token } of [one, one, two]) assertEquals((await ask(token, chat())).last.type, "done");
+  const sent = anthropic.calls.map(({ body }) => body.metadata);
+  assertMatch(sent[0].user_id, /^[0-9a-f-]{36}$/);
+  assertEquals(sent[1], sent[0]);
+  assertNotEquals(sent[2], sent[0]);
+  const known = JSON.stringify(sent);
+  for (const { userId } of [one, two]) assertFalse(known.includes(userId));
 });
 
 testAi("Unbekanntes Profil: ohne weiter und neu anlegen, ein bekanntes bleibt", async (anthropic) => {

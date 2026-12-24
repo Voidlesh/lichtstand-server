@@ -8,7 +8,12 @@ type Database = {
   public: {
     Tables: {
       accounts: {
-        Row: { user_id: string; last_seen: string; anthropic_profile: string | null };
+        Row: {
+          user_id: string;
+          last_seen: string;
+          anthropic_profile: string | null;
+          anthropic_pseudonym: string;
+        };
         Insert: { user_id: string };
         Update: { last_seen?: string; anthropic_profile?: string | null };
         Relationships: [];

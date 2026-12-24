@@ -20,12 +20,13 @@ export function anthropicClient(): Anthropic {
 }
 
 /**
- * Hat Anthropic abgelehnt, bevor das Modell rechnete? Das gilt für 4xx und 529 (überlastet). Bei 500 und 504
- * steht nirgends, dass nichts berechnet wird: Dort bleiben die Kosten unbekannt.
+ * Gilt der Aufruf als nicht berechnet? Ja bei 4xx, 529 (überlastet) und einer gewöhnlichen Störung (500): Sonst
+ * brauchten fünf Störungen die Woche eines Kontos auf. Nach 504 und einem Abriss kann das Modell gerechnet haben,
+ * dort bleiben die Kosten unbekannt.
  */
 export function wasRefusedByApi(caught: unknown): boolean {
   if (!(caught instanceof APIError) || caught.status === undefined) return false;
-  return caught.status < 500 || caught.status === 529;
+  return caught.status <= 500 || caught.status === 529;
 }
 
 /** 400 ohne erkennbaren Grund. Auch eine unbekannte Profilkennung sieht so aus. */
