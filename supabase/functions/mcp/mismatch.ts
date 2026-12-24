@@ -10,11 +10,15 @@ export function mismatch(value: unknown, schema: Schema, path = ""): string | nu
   if (schema.anyOf) {
     const objects = schema.anyOf.filter(({ type }) => type === "object");
     if (!isObject(value) || objects.length === 0) return at(`erwartet ${expected(schema)}`);
-    // Die Arten einer Planänderung unterscheidet `type`.
-    const chosen = objects.find(({ properties }) => fits(value.type, properties!.type!));
+    // Das Feld, an dem sich die Formen unterscheiden: `type` bei Planänderungen, `kind` bei Getränken.
+    const key = Object.keys(objects[0]!.properties!).find((name) =>
+      objects.every(({ properties }) => properties![name]?.enum?.length === 1)
+    );
+    if (!key) return at(`erwartet ${expected(schema)}`);
+    const chosen = objects.find(({ properties }) => fits(value[key], properties![key]!));
     if (chosen) return mismatch(value, chosen, path);
-    const kinds = objects.flatMap(({ properties }) => properties!.type!.enum ?? []);
-    return `${join(path, "type")}: erwartet eines von ${kinds.join(", ")}`;
+    const kinds = objects.flatMap(({ properties }) => properties![key]!.enum!);
+    return `${join(path, key)}: erwartet eines von ${kinds.join(", ")}`;
   }
   if (schema.type === "object" && isObject(value)) {
     const { properties = {}, required = [] } = schema;

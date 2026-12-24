@@ -64,6 +64,7 @@ Deno.test("Ältere Fassung bekommt ihre Werkzeuge, zu alte app_outdated", () => 
     aktionen: {
       failure: {},
       journal_tags: [],
+      limits: CONTRACTS[1].aktionen.limits,
       contract,
       actions: [
         { ...rest, id: `tool_${contract}`, summary: "", channels: ["mcp", "assistant"], schema: {} },
@@ -125,6 +126,69 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
   const second = example("anfrage-nach-werkzeug.json");
   assertEquals(checkQuestion(second).messages, second.messages);
 });
+
+/** Ein Aufruf und die Antwort, wie die App sie baut (`ActionReader.swift`, `ActionEngine.swift`). */
+interface Round {
+  name: string;
+  input: Json;
+  answer: Json;
+}
+const SEARCH: Round = {
+  name: "search_exercises",
+  input: { query: "Bankdrücken" },
+  answer: {
+    exercises: [{
+      equipment: "barbell",
+      id: "barbell-bench-press",
+      is_timed: false,
+      muscles: ["chest"],
+      name: "Bankdrücken",
+    }, {
+      equipment: "bodyweight",
+      id: "eigen-6C1A0001-4C49-4348-5453-54414E440001",
+      is_timed: true,
+      muscles: ["upperBack", "lats", "abs"],
+      name: "Meine Halteübung",
+    }],
+    total: 14,
+  },
+};
+const DOUBLE_WORKOUT: Round = {
+  name: "log_workout",
+  input: { kind: "running", date: "2026-06-16", time: "18:00", minutes: 45 },
+  answer: {
+    change_id: "0a1b2c3d",
+    hint: "Zu dieser Zeit gab es schon ein Training, jetzt zählen beide zur Belastung. " +
+      "Frag nach, ob es dasselbe war. Dann nimm diesen Eintrag mit undo_change zurück.",
+    summary: "Laufen, 45 Min. gestern nachgetragen",
+  },
+};
+
+/** Setzt das Gespräch aus dem Vertrag um diese Runden fort und verlangt, dass es unverändert durchgeht. */
+function continues(...rounds: Round[]): void {
+  const question = example("anfrage-nach-werkzeug.json");
+  rounds.forEach(({ name, input, answer }, index) => {
+    const id = `toolu_app_${index}`;
+    question.messages.push(
+      { role: "assistant", content: [{ type: "tool_use", id, name, input }] },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: id, content: JSON.stringify(answer) }],
+      },
+    );
+  });
+  let checked: unknown;
+  try {
+    checked = checkQuestion(question).messages;
+  } catch (caught) {
+    checked = (caught as ApiError).code;
+  }
+  assertEquals(checked, question.messages);
+}
+
+Deno.test("App: Eine Übungssuche mit Treffern geht durch", () => continues(SEARCH));
+Deno.test("App: Der Hinweis auf ein doppeltes Training geht durch", () => continues(DOUBLE_WORKOUT));
+Deno.test("App: Ein Gespräch mit drei Werkzeugrunden geht durch", () => continues(SEARCH, DOUBLE_WORKOUT));
 
 Deno.test("Jede Aktion: ihre Antwort geht durch, mit einem fremden Feld nicht", () => {
   const own = actions.filter(({ channels }) => channels.includes("assistant"));

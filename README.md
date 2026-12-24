@@ -80,7 +80,9 @@ Rückwärts ergibt 409 `change_closed`. Mit der ersten Meldung löscht der Serve
 
 Derselbe Aufruf derselben KI innerhalb von 60 Sekunden ergibt dieselbe Änderung, damit eine verlorene Antwort nichts verdoppelt. Das gilt nicht, wenn die erste abgelehnt oder zurückgenommen ist. Was einen Wert setzt (`set_journal_entry`, `set_plan_status`, `change_plan`, `save_routine` mit `id`), muss dafür die neueste Änderung im Bereich sein: Bei „4, 5, doch 4“ kommen alle drei an. Je Verbindung gehen 100 Änderungen am Tag (Berlin) und 50 offene, auch Unbestätigtes zählt. Rücknahmen zählen nie.
 
-Vor dem Annehmen prüft der Server auch, was das Schema nicht ausdrückt: echte Tage, nichts später als übermorgen, Planbeginn am Montag, bekannte Übungen (`eigen-…` geht durch), keine versteckten Zeichen in Texten ([possible.ts](supabase/functions/mcp/possible.ts)). Fehler nennen die Stelle und was erwartet wird, nie das Gesendete.
+Nach drei abgelehnten Rücknahmen derselben Änderung (`rejected` mit `declined`) nimmt der Server keine weitere an: „Die Person möchte das behalten.“ Andere Gründe wie `internal` zählen nicht.
+
+Vor dem Annehmen prüft der Server auch, was das Schema nicht ausdrückt ([possible.ts](supabase/functions/mcp/possible.ts)): echte Tage, nichts später als übermorgen, Planbeginn am Montag, bekannte Übungen (`eigen-…` geht durch), keine versteckten Zeichen in Texten. Mengen je Getränk (`variants`), Skalen im Journal (`journal_tags[].value`), „höchstens 30 Tage zurück“ und die Grenzen für Pläne (`limits`) liest er aus dem Vertrag. Weil er die Zeitzone nicht kennt, lässt er bei Tagen einen mehr zu, dort entscheidet das iPhone. Eigene Journal-Einträge (`custom-…`) prüft nur das iPhone. Fehler nennen die Stelle und was erwartet wird, nie das Gesendete.
 
 Die Antwort eines ändernden Werkzeugs (`change_id`, `state`, `note`) hat bewusst eine andere Form als `result` im Vertrag. Der gilt für den Assistenten in der App, wo die Änderung sofort geschieht.
 
@@ -102,8 +104,11 @@ Werkzeuge, Schema der Mahlzeit und Beispiele kommen aus `Vertrag/` im [App-Repo]
 
 ```bash
 deno task vertrag <Commit>      # holt die Kopie nach vertrag/<Nummer>/, behält die letzten drei Nummern
-deno task vertrag --pruefen     # läuft in der CI: Kopie gleich wie im Commit und wie auf main der App
+deno task vertrag --pruefen     # Kopie gleich wie im Commit aus vertrag/STAND und wie auf main der App
+deno task stand                 # läuft in der CI: dasselbe, und dass eine Abweichung wirklich auffällt
 ```
+
+Die Nummer allein genügt nicht, sie blieb schon einmal bei verschiedenem Inhalt gleich. Deshalb vergleicht `stand` den Inhalt, und `unit/ki_test.ts` („App: …“) schickt Antworten, wie die App sie baut, durch die echte Prüfung.
 
 Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln („1.1“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
 

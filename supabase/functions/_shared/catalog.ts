@@ -2,6 +2,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { CONTRACTS } from "../../../vertrag/fassungen.ts";
 import { ApiError } from "./http.ts";
+import type { Schema } from "./schema.ts";
 
 export interface ContractAction {
   id: string;
@@ -15,6 +16,8 @@ export interface ContractAction {
   /** `always`: Das iPhone fragt immer. `when_replacing`, `by_change`: Es entscheidet am Inhalt. */
   confirmation: string;
   schema: Record<string, unknown>;
+  /** Ein Aufruf muss auch zu einer dieser Formen passen, wenn ein Feld die Grenzen eines anderen bestimmt. */
+  variants?: Schema[];
   /** Fehlt nur bei Aktionen, die der Server selbst beantwortet. */
   result?: Record<string, unknown>;
 }
@@ -24,7 +27,17 @@ export interface Contract {
     contract: number;
     actions: ContractAction[];
     failure: Record<string, unknown>;
-    journal_tags: { id: string; readable_by: string[] }[];
+    /** `value`: Form des Werts, `null` leert immer. */
+    journal_tags: { id: string; readable_by: string[]; value: Schema }[];
+    /** Hängt vom heutigen Tag oder vom ganzen Aufruf ab, deshalb nicht im Schema. */
+    limits: {
+      longest_period_days: number;
+      oldest_days: number;
+      plan_characters: number;
+      plan_start_days_ahead: number;
+      plan_units_per_call: number;
+      undo_days: number;
+    };
   };
   mahlzeit: Record<string, unknown>;
 }

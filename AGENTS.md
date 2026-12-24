@@ -14,7 +14,10 @@
 | Vor jedem Aufruf der KI `beginRequest`, danach `finishRequest` in `EdgeRuntime.waitUntil` | `ausgaben_test.ts`, `ki_test.ts`, Gegenprobe. Fehlt nur `waitUntil`, bleibt der Test lokal grün: Durchsicht |
 | Am Verlauf der App ändert der Server nichts | `ki_test.ts` („Drei Werkzeugrunden“), Gegenprobe |
 | Regeln oder Ton geändert: `PROMPT_NUMBER` erhöhen | Prüfsumme in `unit/ki_test.ts` |
-| `vertrag/` nur mit `deno task vertrag` ändern | `deno task vertrag --pruefen` in der CI |
+| `vertrag/` nur mit `deno task vertrag` ändern, Inhalt gleich wie am Commit in `vertrag/STAND` | `deno task stand` in der CI |
+| Antworten, wie die App sie baut, gehen durch die Prüfung | `unit/ki_test.ts` („App: …“), Gegenprobe |
+| Grenzen für Änderungen stehen nur im Vertrag (`variants`, `journal_tags[].value`, `limits`), nie als Zahl im Code | `unit/aendern_test.ts` („Grenzen: …“), Gegenprobe |
+| Nach drei abgelehnten Rücknahmen derselben Änderung ist Schluss | `add_change`, `aendern_test.ts`, Gegenprobe |
 | Ein Werkzeugergebnis hat genau die Form, die der Vertrag für diese Aktion nennt (`result`), oder ist die Meldung `failure`. JSON vor der ersten Frage (eigener Block oder eine Zeile) hat die Form von `get_overview`. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld, `illness` und `pain` sperrt `readable_by`. Nicht durchsucht werden freie Namen und Texte, die Frage selbst und `input` früherer Aufrufe; bei Übungen zählt nur die Form der Kennung | `results.ts`, `unit/ki_test.ts`, `ki_test.ts`, Gegenprobe |
 | Notfallnummern 112 und 0800 111 0 111 stehen in `chat.md` | `unit/ki_test.ts`, Gegenprobe |
 | Bereiche für die eigene KI haben genau die Form aus `vertrag/bereiche.ts`, sonst 400. Erlaubnisliste, nie eine Verbotsliste | `schema.ts`, `sync_test.ts`, `unit/lesen_test.ts`, Gegenprobe |

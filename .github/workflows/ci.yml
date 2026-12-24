@@ -23,7 +23,7 @@ jobs:
       - name: Format, Lint, Typen, Regeln
         run: deno task pruefen
       - name: Vertrag gleich wie in der App
-        run: deno task vertrag --pruefen
+        run: deno task stand
       - name: Unit-Tests
         run: deno task unit
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0

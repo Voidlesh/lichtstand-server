@@ -3,7 +3,7 @@
 import type { ConnectionCaller } from "../_shared/auth.ts";
 import type { Json } from "../_shared/body.ts";
 import { addChange, addUndo, wholeSeconds } from "../_shared/changes.ts";
-import type { ContractAction } from "../_shared/catalog.ts";
+import { type ContractAction, newestContract } from "../_shared/catalog.ts";
 import { type AddedChange, unwrap } from "../_shared/db.ts";
 import { Refusal } from "./filter.ts";
 import { requirePossible } from "./possible.ts";
@@ -50,6 +50,7 @@ const REFUSALS: Record<string, string> = {
   cannot_undo_rejected: "Diese Änderung wurde nicht übernommen, es gibt nichts zurückzunehmen.",
   cannot_undo_expired: "Diese Änderung ist verfallen, es gibt nichts zurückzunehmen.",
   cannot_undo_discarded: "Diese Änderung wurde verworfen, es gibt nichts zurückzunehmen.",
+  undo_declined: "Die Person möchte das behalten.",
   too_many_open: "Es sind schon 50 Änderungen offen. Auch was die Person noch nicht bestätigt hat, zählt. " +
     "Bitte zuerst in Lichtstand aufräumen oder eigene mit undo_change zurückziehen.",
 };
@@ -67,7 +68,7 @@ function shown(state: string, reason: string | null, confirmation: string): Json
 
 export async function change(caller: ConnectionCaller, action: ContractAction, args: Json): Promise<string> {
   const isUndo = action.access === "original_change";
-  requirePossible(args);
+  requirePossible(action, args, newestContract());
   const added: AddedChange = isUndo
     ? await addUndo(caller, action.id, args.change_id as string)
     : await addChange(caller, action.id, action.area!, args);
