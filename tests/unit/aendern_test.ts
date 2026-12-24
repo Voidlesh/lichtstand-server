@@ -1,5 +1,5 @@
 // Änderungen der eigenen KI ohne Stapel: Angaben gegen den Vertrag, Werkzeuge je Recht, Texte zu jedem Zustand.
-import { assert, assertEquals, assertFalse } from "@std/assert";
+import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
 import type { AreaData, StoredArea } from "../../supabase/functions/_shared/areas.ts";
 import type { Json } from "../../supabase/functions/_shared/body.ts";
 import { newestContract } from "../../supabase/functions/_shared/catalog.ts";
@@ -7,7 +7,9 @@ import { canonical, REPORTS } from "../../supabase/functions/_shared/changes.ts"
 import { fits, type Schema } from "../../supabase/functions/_shared/schema.ts";
 import { isAllowedResult } from "../../supabase/functions/ai/results.ts";
 import { REASONS } from "../../supabase/functions/mcp/changes.ts";
-import { read } from "../../supabase/functions/mcp/filter.ts";
+import { read, Refusal } from "../../supabase/functions/mcp/filter.ts";
+import { mismatch } from "../../supabase/functions/mcp/mismatch.ts";
+import { requirePossible } from "../../supabase/functions/mcp/possible.ts";
 import { toolsFor } from "../../supabase/functions/mcp/mcp.ts";
 import { AREAS } from "../../vertrag/bereiche.ts";
 
@@ -130,5 +132,107 @@ Deno.test("Biologisches Alter: ohne Journal nur bekannte Einflüsse, die nicht d
   assertEquals(names(true, false).length, 6);
   for (const [reads, ended] of [[true, true], [false, false], [false, true]] as const) {
     assertEquals(names(reads, ended), ["Schlafdauer", "VO₂max"], `${reads} ${ended}`);
+  }
+});
+
+/** Der Fehler oder null. Jetzt ist der 24.12.2026, 13 Uhr UTC. */
+function problem(args: Json): string | null {
+  try {
+    requirePossible(args, Date.UTC(2026, 11, 24, 13));
+    return null;
+  } catch (caught) {
+    assert(caught instanceof Refusal);
+    return caught.text;
+  }
+}
+
+Deno.test("Tage: echt, bis übermorgen, ein Plan beginnt am Montag", () => {
+  for (const date of ["2026-12-24", "2026-12-26", "2024-02-29"]) assertEquals(problem({ date }), null, date);
+  for (const date of ["2026-12-27", "2099-01-01"]) {
+    assertEquals(problem({ date }), "date: Der Tag liegt in der Zukunft.");
+  }
+  for (const day of ["2026-02-31", "2026-02-29", "2026-04-31"]) {
+    assertEquals(problem({ date: day }), "date: Diesen Tag gibt es nicht.");
+    assertEquals(problem({ start: day }), "start: Diesen Tag gibt es nicht.");
+  }
+  assertEquals(problem({ start: "2027-01-04" }), null);
+  assertEquals(problem({ start: "2026-12-24" }), "start: Ein Plan beginnt an einem Montag.");
+});
+
+Deno.test("Übungen: aus der Bibliothek oder eigene", () => {
+  const blocks = (exercise_id: string) => ({ blocks: [{ exercise_id: "plank" }, { exercise_id }] });
+  assertEquals(problem(blocks("barbell-bench-press")), null);
+  assertEquals(problem(blocks("eigen-0a1b2c3d-0000-4000-8000-000000000000")), null);
+  assertStringIncludes(
+    problem(blocks("moon-press")) ?? "",
+    "blocks[1].exercise_id: Diese Übung gibt es nicht.",
+  );
+});
+
+Deno.test("Namen: Emojis und fremde Schriften bleiben heil, Verstecktes und Leeres nicht", () => {
+  for (
+    const name of [
+      "Käse & Brot",
+      "❤️ Lauf",
+      "❤️‍🔥",
+      "👨‍👩‍👧",
+      "🏌🏽‍♂️",
+      "🇩🇪",
+      "1️⃣ Tag",
+      "क्‍ष",
+      "寿司",
+      "👍",
+    ]
+  ) assertEquals(problem({ name }), null, JSON.stringify(name));
+  const hidden = [
+    "a\u{E0100}b",
+    "a\uFE0Fb",
+    "1\uFE0F",
+    "❤\uFE0F\uFE0F",
+    "❤\uFE01",
+    "a\u200Bb",
+    "a\nb",
+    "\uD83D",
+  ];
+  for (const name of hidden) {
+    assertStringIncludes(
+      problem({ items: [{ name }] }) ?? "",
+      "items[0].name: Zeilenumbrüche",
+      JSON.stringify(name),
+    );
+  }
+  for (const name of ["\u200D", "\u3164", "\u2800", " \u00A0", "\u0301", "\u115F\u200D"]) {
+    assertStringIncludes(problem({ name }) ?? "", "sichtbares Zeichen", JSON.stringify(name));
+  }
+});
+
+Deno.test("Fehler: Jeder ungültige Aufruf des Vertrags nennt einen Grund, kein Wert kommt zurück", () => {
+  for (const { name, input, valid } of calls) {
+    assertEquals(mismatch(input, schemaOf(name)) === null, valid, `${name} ${JSON.stringify(input)}`);
+  }
+  const say = (name: string, input: unknown) => mismatch(input, schemaOf(name));
+  const move = { type: "move", unit_id: "0a1b2c3d", revision: "0a1b2c3d", week: 2, weekday: 1 };
+  const edits = (edit: Json) => ({ plan_id: "0a1b2c3d", edits: [move, edit] });
+  assertEquals(
+    say("change_plan", edits({ ...move, week: 17 })),
+    "edits[1].week: erwartet ganze Zahl 1 bis 16",
+  );
+  assertStringIncludes(
+    say("change_plan", edits({ type: "GEHEIM" }))!,
+    "edits[1].type: erwartet eines von move, ",
+  );
+  assertStringIncludes(say("log_drink", { kind: "water" })!, "amount: fehlt, erwartet Zahl 1 bis 3000");
+  assertStringIncludes(
+    say("set_journal_entry", { tag_id: "mood", date: "2026-06-17", value: "GEHEIM" })!,
+    " oder null",
+  );
+  assertStringIncludes(say("log_drink", "GEHEIM")!, "erwartet Objekt");
+  for (
+    const wrong of [{ kind: "water", amount: 1, GEHEIM: 1 }, { kind: "GEHEIM", amount: 1 }, {
+      kind: "water",
+      amount: "GEHEIM",
+    }]
+  ) {
+    assertFalse(say("log_drink", wrong)!.includes("GEHEIM"));
   }
 });

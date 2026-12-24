@@ -6,6 +6,7 @@ import { addChange, addUndo, wholeSeconds } from "../_shared/changes.ts";
 import type { ContractAction } from "../_shared/catalog.ts";
 import { type AddedChange, unwrap } from "../_shared/db.ts";
 import { Refusal } from "./filter.ts";
+import { requirePossible } from "./possible.ts";
 import { inWords } from "./words.ts";
 
 const NOTES: Record<string, string> = {
@@ -17,7 +18,7 @@ const NOTES: Record<string, string> = {
 };
 /** Solange es wartet, je nach `confirmation` im Vertrag. */
 const WAITING: Record<string, string> = {
-  none: "Noch ist nichts geändert. Wird übernommen, sobald Lichtstand auf dem iPhone läuft.",
+  none: "Noch ist nichts geändert. Lichtstand versucht es, sobald es auf dem iPhone läuft.",
   always: "Noch ist nichts geändert. Sobald Lichtstand auf dem iPhone läuft, fragt es die Person.",
 };
 const MAY_ASK =
@@ -45,13 +46,12 @@ const REFUSALS: Record<string, string> = {
   not_found: "Eine eigene Änderung mit dieser Kennung gibt es nicht.",
   ambiguous: "Die Kennung passt zu mehreren Änderungen. Bitte die ganze angeben.",
   is_undo: "Eine Rücknahme lässt sich nicht zurücknehmen.",
-  cannot_undo_needs_confirmation:
-    "Diese Änderung ist noch nicht übernommen. Ablehnen kann sie die Person in Lichtstand.",
   cannot_undo_undone: "Diese Änderung ist schon zurückgenommen.",
   cannot_undo_rejected: "Diese Änderung wurde nicht übernommen, es gibt nichts zurückzunehmen.",
   cannot_undo_expired: "Diese Änderung ist verfallen, es gibt nichts zurückzunehmen.",
   cannot_undo_discarded: "Diese Änderung wurde verworfen, es gibt nichts zurückzunehmen.",
-  too_many_open: "Es warten schon 50 Änderungen. Bitte zuerst Lichtstand auf dem iPhone öffnen.",
+  too_many_open: "Es sind schon 50 Änderungen offen. Auch was die Person noch nicht bestätigt hat, zählt. " +
+    "Bitte zuerst in Lichtstand aufräumen oder eigene mit undo_change zurückziehen.",
 };
 
 /** Stand, wie ihn die KI sieht. */
@@ -67,7 +67,7 @@ function shown(state: string, reason: string | null, confirmation: string): Json
 
 export async function change(caller: ConnectionCaller, action: ContractAction, args: Json): Promise<string> {
   const isUndo = action.access === "original_change";
-  if (!isUndo) requireCleanTexts(args);
+  requirePossible(args);
   const added: AddedChange = isUndo
     ? await addUndo(caller, action.id, args.change_id as string)
     : await addChange(caller, action.id, action.area!, args);
@@ -78,11 +78,18 @@ export async function change(caller: ConnectionCaller, action: ContractAction, a
     throw new Refusal(REFUSALS[added.code]!);
   }
   const { state, note, ...rest } = shown(added.state, added.reason, action.confirmation);
+  const notes = [
+    ...added.repeated ? ["Diese Änderung gab es eben schon, es ist keine zweite entstanden."] : [],
+    note,
+    ...action.id === "save_routine" && args.id === undefined && added.state !== "discarded"
+      ? ["Die Kennung der Routine steht in get_plans, sobald sie übernommen ist."]
+      : [],
+  ];
   return JSON.stringify({
     change_id: added.id,
     state,
     ...rest,
-    note: added.repeated ? `Diese Änderung gab es eben schon, es ist keine zweite entstanden. ${note}` : note,
+    note: notes.join(" "),
   });
 }
 
@@ -104,19 +111,4 @@ export async function ownChanges(
       };
     }),
   });
-}
-
-/**
- * Wie `ActionSchema.isControl` in der App: Steuerzeichen, Zeilenumbrüche und alles Unsichtbare, was Text umdreht oder
- * versteckt. Halbe Bildzeichen machten auf dem iPhone die ganze Liste unlesbar. Der Inhalt selbst zählt nicht: Er ist
- * ein Name und wird nie ausgeführt.
- */
-function requireCleanTexts(value: unknown): void {
-  if (typeof value === "string") {
-    if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value.replaceAll("\u200d", "")) || value.trim() === "") {
-      throw new Refusal(
-        "Texte dürfen nicht leer sein und keine Zeilenumbrüche oder Steuerzeichen enthalten.",
-      );
-    }
-  } else if (typeof value === "object" && value !== null) Object.values(value).forEach(requireCleanTexts);
 }

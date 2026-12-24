@@ -64,7 +64,8 @@ type Database = {
           revoked_at: string | null;
         };
         Insert: never;
-        Update: { areas?: string[]; write_areas?: string[]; revoked_at?: string };
+        /** Nur über `change_connection`. */
+        Update: never;
         Relationships: [];
       };
       pairings: {
@@ -149,6 +150,11 @@ type Database = {
       };
       /** Wartezeit in Sekunden, 0 heißt erlaubt, null getrennt. */
       count_call: { Args: { p_connection: string }; Returns: number | null };
+      /** Ohne Bereiche: trennen. Falsch: Diese Verbindung gibt es nicht (mehr). */
+      change_connection: {
+        Args: { p_user: string; p_id: string; p_areas: string[] | null; p_write_areas: string[] | null };
+        Returns: boolean;
+      };
       note_read: { Args: { p_connection: string; p_area: string; p_as_of: string }; Returns: undefined };
       add_change: {
         Args: {
@@ -160,6 +166,7 @@ type Database = {
           p_args: string | null;
           p_fingerprint: string | null;
           p_undo: string | null;
+          p_replaces: boolean;
         };
         Returns: AddedChange;
       };

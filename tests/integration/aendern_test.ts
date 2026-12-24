@@ -61,7 +61,7 @@ test("Ohne Schreibrecht: kein änderndes Werkzeug sichtbar, keines erreichbar", 
   assertEquals((await rows(app)).length, 0);
   // Auch an den Werkzeugen vorbei legt die Datenbank nichts an.
   const [direct] = await sql`select public.add_change(${id}, rights_number, gen_random_uuid(), 'log_drink',
-    'nutrition', '\\x00', 'x', null) as r from public.connections where id = ${id}`;
+    'nutrition', '\\x00', 'x', null, false) as r from public.connections where id = ${id}`;
   assertEquals(direct!.r, { code: "not_allowed" });
 });
 
@@ -84,17 +84,25 @@ test("Schreibrecht gilt je Bereich: Journal erlaubt keine Planänderung und kein
   assertEquals([undo.isError, undo.text], [true, "In diesem Bereich darfst du nichts ändern."]);
 });
 
-test("Hinweise an die KI: ändernd, nur Pläne umbauen gilt als zerstörend", async () => {
+test("Hinweise an die KI: was überschreibt, was sich wiederholen lässt, und dass erst das iPhone ausführt", async () => {
   const { token } = await ready();
   const { body } = await mcp(token, "tools/list");
   const written = body.result.tools.filter(({ name }: Json) => isWrite(name));
   assertEquals(written.length, 9);
-  for (const { name, annotations } of written) {
+  const adding = ["log_drink", "log_meal", "log_workout", "create_plan"];
+  const repeatable = ["set_journal_entry", "set_plan_status", "undo_change"];
+  for (const { name, description, annotations } of written) {
     assertEquals(
-      [annotations.readOnlyHint, annotations.destructiveHint, annotations.openWorldHint],
-      [false, name === "set_plan_status" || name === "change_plan", false],
+      annotations,
+      {
+        readOnlyHint: false,
+        destructiveHint: !adding.includes(name),
+        idempotentHint: repeatable.includes(name),
+        openWorldHint: false,
+      },
       name,
     );
+    assert(description.endsWith(" Ausgeführt wird erst auf dem iPhone, Stand mit get_changes."), name);
   }
 });
 
@@ -191,6 +199,70 @@ test("Derselbe Aufruf mehrmals, auch gleichzeitig: eine Änderung. Nach 60 s, an
   assert(await order(token) !== first);
 });
 
+test("4, 5, doch 4: Das letzte Wort gilt, vor und nach dem Ausführen", async () => {
+  const plan_id = crypto.randomUUID();
+  const status = (status: string): Json => ({ plan_id, status });
+  const blocks = [{ exercise_id: "plank", sets: 1, seconds: 30, rest_seconds: 0 }];
+  const routine = (name: string): Json => ({ id: plan_id, name, blocks });
+  const rename = (name: string): Json => ({ plan_id, edits: [{ type: "rename", name }] });
+  const setting: [string, Json, Json][] = [
+    ["set_journal_entry", MOOD, { ...MOOD, value: 5 }],
+    ["set_plan_status", status("active"), status("paused")],
+    ["save_routine", routine("A"), routine("B")],
+    ["change_plan", rename("A"), rename("B")],
+  ];
+  for (const state of [null, "needs_confirmation", "applied"]) {
+    const { app, token } = await ready();
+    for (const [name, first, second] of setting) {
+      const ids = [];
+      for (const args of [first, second, first]) {
+        ids.push(await order(token, name, args));
+        if (state) await app.report(ids.at(-1)!, state);
+      }
+      assertEquals(new Set(ids).size, 3, `${name} ${state}`);
+      const again = await callTool(token, name, first);
+      assertEquals(again.json.change_id, ids[2], "sofort wiederholt bleibt es eine");
+    }
+    if (!state) {
+      const values = (await app.changes()).slice(0, 3).map(({ args }) => args.value);
+      assertEquals(values, [4, 5, 4]);
+    }
+  }
+  // Dazwischen kam etwas anderes im selben Bereich, das den Plan pausieren kann.
+  const { token } = await ready();
+  const started = await order(token, "set_plan_status", status("active"));
+  const { input } = calls.find(({ name, valid }) => name === "create_plan" && valid)!;
+  await order(token, "create_plan", input);
+  assert(await order(token, "set_plan_status", status("active")) !== started);
+  // Was nur hinzufügt, bleibt auch dann eines, wenn anderes dazwischen kam.
+  const drink = await order(token);
+  await order(token, "log_drink", amount(301));
+  assertEquals((await callTool(token, "log_drink", WATER)).json.change_id, drink);
+});
+
+test("Eintragen, zurücknehmen, wieder eintragen: Am Ende steht es da, vor und nach dem Ausführen", async () => {
+  for (const executed of [false, true]) {
+    const { app, token } = await ready();
+    const run = async (id: string) => executed && expect(await app.report(id, "applied"), 204, null);
+    const first = await order(token);
+    await run(first);
+    const undo = await order(token, "undo_change", { change_id: first });
+    await run(undo);
+    const again = await order(token);
+    assert(again !== first);
+    if (!executed) assertEquals((await app.changes()).map(({ id }) => id), [first, undo, again]);
+    await app.report(undo, "applied");
+    await app.report(again, "applied");
+    assertEquals((await rows(app)).map(({ state }) => state), ["undone", "applied", "applied"]);
+    assertEquals((await callTool(token, "log_drink", WATER)).json.change_id, again);
+  }
+  // Abgelehnt: Wer es noch einmal versucht, bekommt einen neuen Auftrag statt der alten Absage.
+  const { app, token } = await ready();
+  const refused = await order(token);
+  await app.report(refused, "rejected", "internal");
+  assert(await order(token) !== refused);
+});
+
 test("Zustände laufen nur vorwärts, was das iPhone meldet gilt, dasselbe zweimal ist erlaubt", async () => {
   const { app, token } = await ready();
   const states = ["needs_confirmation", "applied", "rejected", "undone"];
@@ -234,6 +306,18 @@ test("Doppeltes Abholen, verlorene Antwort, verspätete Meldung: einmal ausgefü
   expect(await app.report(id, "undone"), 204, null);
   expect(await app.report(id, "applied"), 409, "change_closed", "alte Meldung kommt nach der Rücknahme an");
   assertEquals((await stateOf(token, id)).state, "undone");
+});
+
+test("Ausgeführt und abgelehnt gleichzeitig gemeldet: Eine Meldung gilt, die andere bekommt 409", async () => {
+  const { app, token } = await ready();
+  for (let round = 0; round < 8; round++) {
+    const id = await order(token, "log_drink", amount(100 + round));
+    const states = ["applied", "rejected"];
+    const answers = await Promise.all(states.map((state) => app.report(id, state)));
+    assertEquals(answers.map(({ status }) => status).sort(), [204, 409]);
+    const winner = states[answers.findIndex(({ status }) => status === 204)];
+    assertEquals((await stateOf(token, id)).state, winner);
+  }
 });
 
 test("Meldungen: nur feste Zustände und Gründe, nur eigene, nur mit dem Token der App", async () => {
@@ -354,13 +438,18 @@ test("Verworfenes erfährt die KI als abgelehnt, und mit neuem Recht lebt nichts
 });
 
 /** Hält den Auftrag der KI genau zwischen der Prüfung der Verbindung und dem Anlegen an. */
-async function whileOrdering(app: App, token: string, fn: () => Promise<unknown>): Promise<string> {
+async function whileOrdering(
+  app: App,
+  token: string,
+  fn: (own: Pick<typeof sql, "unsafe">) => PromiseLike<unknown>,
+): Promise<string> {
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const lock = sql.begin(async (own) => {
     await own`select from public.accounts where user_id = ${app.session.userId} for update`;
     held.resolve();
     await release.promise;
+    await fn(own);
   });
   await held.promise;
   const answer = callTool(token, "log_drink", WATER);
@@ -371,7 +460,6 @@ async function whileOrdering(app: App, token: string, fn: () => Promise<unknown>
     assert(tries < 100, "Der Auftrag kam nie bis zur Sperre");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  await fn();
   release.resolve();
   await lock;
   return (await answer).text;
@@ -380,17 +468,23 @@ async function whileOrdering(app: App, token: string, fn: () => Promise<unknown>
 test("Ein Auftrag ist unterwegs, während das Recht endet: Danach liegt nichts da", async () => {
   const changed = "Die Rechte dieser Verbindung haben sich gerade geändert. Bitte nochmal.";
   const { app, token, id } = await ready();
-  assertEquals(await whileOrdering(app, token, () => app.rights(id, AREAS, ["journal"])), changed);
+  // Dieselbe Funktion wie hinter PATCH und DELETE. Über HTTP wartete sie auf unsere eigene Sperre.
+  const change = (...write: (string | null)[]) => (own: Pick<typeof sql, "unsafe">) =>
+    own.unsafe(
+      write.map((areas) =>
+        `select public.change_connection('${app.session.userId}', '${id}', ${
+          areas === null ? "null, null" : `'{training,nutrition,journal}', '{${areas}}'`
+        });`
+      ).join("\n"),
+    );
+  assertEquals(await whileOrdering(app, token, change("journal")), changed);
   await app.rights(id, AREAS, WRITABLE);
   // Weg und wieder da, während der alte Auftrag noch läuft.
-  const text = await whileOrdering(app, token, async () => {
-    await app.rights(id, AREAS, []);
-    await app.rights(id, AREAS, WRITABLE);
-  });
+  const text = await whileOrdering(app, token, change("", "training,nutrition,journal"));
   assertEquals(text, changed);
   assertEquals((await rows(app)).length, 0);
   assertEquals(
-    await whileOrdering(app, token, () => app.disconnect(id)),
+    await whileOrdering(app, token, change(null)),
     "Diese Verbindung wurde getrennt.",
   );
   assertEquals((await rows(app)).length, 0);
@@ -400,8 +494,13 @@ test("Anlegen, Melden und Beenden gleichzeitig: nie bleibt etwas liegen, keine V
   const { app } = await ready();
   const user = app.session.userId;
   const ends: Record<string, (id: string) => PromiseLike<unknown>> = {
-    trennen: (id) => sql`update public.connections set revoked_at = now() where id = ${id}`,
-    verkleinern: (id) => sql`update public.connections set write_areas = '{}' where id = ${id}`,
+    trennen: (id) => sql`select public.change_connection(${user}, ${id}, null, null)`,
+    verkleinern: (id) => sql`select public.change_connection(${user}, ${id}, '{nutrition}', '{}')`,
+    nachts: (id) =>
+      sql.begin(async (own) => {
+        await own`select intern.nightly(now())`;
+        await own`select public.change_connection(${user}, ${id}, '{nutrition}', '{}')`;
+      }),
     bereich: () => sql`select public.stop_sharing(${user}, 'nutrition')`,
     alles: () => sql`select public.stop_sharing(${user})`,
     konto: () => sql`delete from auth.users where id = ${user}`,
@@ -414,11 +513,25 @@ test("Anlegen, Melden und Beenden gleichzeitig: nie bleibt etwas liegen, keine V
       const { id, rights_number } = connection!;
       const add = (print: string, change = crypto.randomUUID()) =>
         sql`select public.add_change(${id}, ${rights_number}, ${change}, 'log_drink', 'nutrition', '\\x00',
-          ${print}, null)`;
+          ${print}, null, false)`;
       const known = crypto.randomUUID();
       await add("a", known);
+      const undo = crypto.randomUUID();
+      await sql`select public.add_change(${id}, ${rights_number}, ${undo}, 'undo_change', null, null, null,
+        ${known}, false)`;
+      const undone = () => sql`select public.report_change(${user}, ${undo}, 'applied', null)`;
       const report = () => sql`select public.report_change(${user}, ${known}, 'needs_confirmation', null)`;
-      await Promise.all([add("b"), report(), end(id), add("c"), report(), add("d")]);
+      const all = await Promise.allSettled([
+        undone(),
+        add("b"),
+        report(),
+        end(id),
+        add("c"),
+        undone(),
+        add("d"),
+      ]);
+      const failed = all.flatMap((one) => one.status === "rejected" ? [String(one.reason)] : []);
+      assertEquals(failed, [], `${way}, Runde ${round}`);
       const [open] = await sql`select count(*) as n from public.changes
         where connection_id = ${id} and state in ('waiting', 'needs_confirmation')`;
       assertEquals(open!.n, 0, `${way}, Runde ${round}`);
@@ -458,7 +571,6 @@ test("Zurücknehmen: nur Eigenes, auch mit kurzer Kennung, das iPhone führt es 
   await app.report(queued, "applied");
   assertEquals((await stateOf(token, early)).state, "rejected", "abgelehnt bleibt abgelehnt");
   const expected = {
-    needs_confirmation: "noch nicht übernommen",
     rejected: "nicht übernommen",
     undone: "schon zurückgenommen",
     expired: "verfallen",
@@ -487,14 +599,32 @@ test("Grenzen je Verbindung: 100 am Tag, 50 offene, danach geht es weiter", asyn
     return row!.r;
   };
   const noon = "2026-12-24T11:00:00Z";
+  /** Rücknahme der n-ten Änderung. Sie geht immer, auch wenn sonst nichts mehr geht. */
+  const undo = async (n: number): Promise<string> => {
+    const [row] =
+      await sql`select intern.add_change(${id}, rights_number, gen_random_uuid(), 'undo_change', null,
+      null, null, (select id::text from public.changes where connection_id = ${id} and target is null
+        order by number offset ${n} limit 1), ${noon}) as r from public.connections where id = ${id}`;
+    return row!.r.state;
+  };
   for (let n = 0; n < 50; n++) assertEquals((await add(noon)).state, "waiting");
   assertEquals(await add(noon), { code: "too_many_open" });
+  assertEquals(await undo(0), "waiting");
+  await sql`update public.changes set state = 'undone', args = null where number =
+    (select min(number) from public.changes where connection_id = ${id})`;
+  assertEquals((await add(noon)).state, "waiting", "Eine wartende Rücknahme belegt keinen Platz");
+  assertEquals(await add(noon), { code: "too_many_open" });
+  assertMatch(
+    (await callTool(token, "log_drink", WATER)).text,
+    /noch nicht bestätigt hat, zählt\. Bitte .* undo_change/,
+  );
   await sql`update public.changes set state = 'needs_confirmation', args = null where connection_id = ${id}`;
   assertEquals(await add(noon), { code: "too_many_open" }, "Unbestätigtes zählt mit");
   await sql`update public.changes set state = 'applied' where connection_id = ${id}`;
-  for (let n = 0; n < 50; n++) assertEquals((await add(noon)).state, "waiting");
+  for (let n = 0; n < 49; n++) assertEquals((await add(noon)).state, "waiting");
   await sql`update public.changes set state = 'rejected', args = null where state = 'waiting' and connection_id = ${id}`;
   assertEquals(await add(noon), { code: "too_many", wait: 12 * 3600 }, "die 101. bis Mitternacht in Berlin");
+  assertEquals(await undo(5), "waiting", "auch nach der 100.");
   assertEquals((await add("2026-12-24T23:00:00Z")).state, "waiting");
 
   await sql`update public.changes set created_at = now() where connection_id = ${id}`;
@@ -523,10 +653,45 @@ test("Nach 7 Tagen verfallen, auch schon vor dem Nachtlauf. Nach 30 Tagen gelös
     ["expired", true],
     ["waiting", false],
   ]);
+  const prints = () =>
+    sql`select fingerprint is null as gone from public.changes
+    where user_id = ${app.session.userId} order by number`;
+  assertEquals((await prints()).map(({ gone }) => gone), [true, true, false]);
+  await sql`select intern.nightly(now() + interval '61 seconds')`;
+  assertEquals((await prints()).map(({ gone }) => gone), [true, true, true], "nur 60 s gebraucht");
   expect(await app.report(asked, "applied"), 204, null, "kurz vorher bestätigt");
   await sql`update public.changes set created_at = now() - interval '31 days' where id in (${old}, ${asked})`;
   await sql`select intern.nightly(now())`;
   assertEquals((await rows(app)).map(({ id }) => id), [fresh]);
+});
+
+test("Nachtlauf: Eine junge Rücknahme überlebt ihre alte Änderung und geht noch aufs iPhone", async () => {
+  const { app, token } = await ready();
+  const [drink, other] = [await order(token), await order(token, "log_drink", amount(400))];
+  for (const id of [drink, other]) await app.report(id, "applied");
+  const undo = await order(token, "undo_change", { change_id: drink });
+  await sql`update public.changes set created_at = now() - interval '31 days' where id in (${drink}, ${other})`;
+  await sql`select intern.nightly(now())`;
+  assertEquals((await rows(app)).map(({ id }) => id), [drink, undo]);
+  expect(await app.report(undo, "applied"), 204, null);
+  assertEquals((await stateOf(token, drink)).state, "undone");
+  await sql`update public.changes set created_at = now() - interval '31 days' where id = ${undo}`;
+  await sql`select intern.nightly(now())`;
+  assertEquals((await rows(app)).length, 0);
+});
+
+test("Vorschlag zurückziehen, bevor die Person entschieden hat: Karte weg, nichts eingetragen", async () => {
+  for (const asked of [false, true]) {
+    const { app, token } = await ready();
+    const { input } = calls.find(({ name, valid }) => name === "log_meal" && valid)!;
+    const meal = await order(token, "log_meal", input);
+    if (asked) expect(await app.report(meal, "needs_confirmation"), 204, null);
+    const undo = await order(token, "undo_change", { change_id: meal });
+    assertEquals((await app.changes()).at(-1)!.args, { change_id: meal });
+    expect(await app.report(undo, "applied"), 204, null);
+    assertEquals((await stateOf(token, meal)).state, "undone");
+    expect(await app.report(meal, "applied"), 409, "change_closed", "Die Karte gilt nicht mehr");
+  }
 });
 
 test("Schalter aus oder gesperrt: nichts Neues, nichts abholen, aber melden und verwerfen geht", async () => {
@@ -588,14 +753,43 @@ test("Stand der gelesenen Werte geht mit, offene Änderungen stehen in jeder Ant
   assertFalse("base" in (await app.changes())[0]!, "nach neuem Verbinden zählt nichts von früher");
 });
 
-test("Eine unlesbare Änderung hält die übrigen nicht auf", async () => {
+test("Unlesbare Änderungen halten die übrigen nicht auf und gelten als gescheitert", async () => {
   const { app, token } = await ready();
   const broken = await order(token);
   const fine = await order(token, "log_drink", amount(400));
-  // An einer anderen Zeile lässt sich der Inhalt nicht öffnen.
+  // An einer anderen Zeile lässt sich der Inhalt nicht öffnen. Mit 50 davon wäre die erste Ladung ganz unlesbar.
+  await sql`insert into public.changes (id, user_id, connection_id, action, area, args)
+    select gen_random_uuid(), user_id, connection_id, action, area, args from public.changes,
+      generate_series(1, 49) where id = ${fine}`;
+  await sql`update public.changes set number = default where id = ${fine}`;
   await sql`update public.changes set args = (select args from public.changes where id = ${fine})
     where id = ${broken}`;
   assertEquals((await app.changes()).map(({ id }) => id), [fine]);
+  const { state, reason } = await stateOf(token, broken);
+  assertEquals([state, reason], ["rejected", "internal"]);
+  assertEquals((await rows(app)).filter(({ state }) => state === "waiting").length, 1);
+});
+
+test("Fehler nennen die Stelle und was erwartet wird, nie das Gesendete", async () => {
+  const { app, token } = await ready();
+  const unit = { type: "move", unit_id: "0a1b2c3d", revision: "0a1b2c3d", week: 17, weekday: 1 };
+  const wrong: [string, Json, string][] = [
+    ["change_plan", { plan_id: "0a1b2c3d", edits: [unit] }, "edits[0].week: erwartet ganze Zahl 1 bis 16"],
+    ["log_drink", { ...WATER, date: "2099-02-31" }, "date: Diesen Tag gibt es nicht."],
+    ["log_drink", { ...WATER, "GEHEIM-feld": "GEHEIM-wert" }, "unbekanntes Feld, erlaubt: "],
+  ];
+  for (const [name, args, text] of wrong) {
+    const answer = await callTool(token, name, args);
+    assert(answer.isError);
+    assertStringIncludes(answer.text, text);
+    assertFalse(answer.text.includes("GEHEIM"), answer.text);
+  }
+  assertEquals((await rows(app)).length, 0);
+  const blocks = [{ exercise_id: "plank", sets: 1, seconds: 30, rest_seconds: 0 }];
+  const saved = await callTool(token, "save_routine", { name: "Rumpf", blocks });
+  assertStringIncludes(saved.json.note, "Die Kennung der Routine steht in get_plans");
+  const changed = await callTool(token, "save_routine", { id: "0a1b2c3d", name: "Rumpf", blocks });
+  assertFalse(changed.json.note.includes("get_plans"));
 });
 
 test("Journal nicht mehr freigegeben: Alkohol und Rauchen fehlen sofort auch beim biologischen Alter", async () => {

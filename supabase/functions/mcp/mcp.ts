@@ -8,10 +8,11 @@ import type { Json } from "../_shared/body.ts";
 import { type Contract, type ContractAction, newestContract } from "../_shared/catalog.ts";
 import { unwrap } from "../_shared/db.ts";
 import { ApiError } from "../_shared/http.ts";
-import { fits, type Schema } from "../_shared/schema.ts";
+import type { Schema } from "../_shared/schema.ts";
 import { change, ownChanges } from "./changes.ts";
 import { search } from "./exercises.ts";
 import { read, Refusal } from "./filter.ts";
+import { mismatch } from "./mismatch.ts";
 import { inWords } from "./words.ts";
 
 const MAX_BYTES = 100_000;
@@ -24,8 +25,13 @@ const WRITE_INSTRUCTIONS =
   " Änderungen führt erst das iPhone aus. Sag nie, etwas sei eingetragen oder geändert, " +
   "bevor get_changes applied meldet.";
 
-/** Diese überschreiben oder beenden etwas, die übrigen ergänzen nur. */
-const DESTRUCTIVE = ["set_plan_status", "change_plan"];
+/** Diese überschreiben, beenden oder entfernen etwas, die übrigen ergänzen nur. */
+const DESTRUCTIVE = ["set_journal_entry", "save_routine", "change_plan", "set_plan_status", "undo_change"];
+/** Derselbe Aufruf noch einmal ändert nichts weiter. */
+const IDEMPOTENT = ["set_journal_entry", "set_plan_status", "undo_change"];
+
+/** Die Texte im Vertrag klingen nach sofort: Sie gelten auch für den Assistenten in der App. */
+const ON_IPHONE = " Ausgeführt wird erst auf dem iPhone, Stand mit get_changes.";
 
 export async function mcp(req: Request): Promise<Response> {
   const path = new URL(req.url).pathname.replace(/\/$/, "");
@@ -79,11 +85,12 @@ function serverFor(caller: ConnectionCaller): McpServer {
   for (const action of toolsFor(caller.connection, newestContract())) {
     server.registerTool(action.id, {
       title: action.title,
-      description: action.summary,
+      description: action.summary + (action.kind === "write" ? ON_IPHONE : ""),
       inputSchema: fromJsonSchema<Json>(action.schema, contractValidator),
       annotations: {
         readOnlyHint: action.kind === "read",
         destructiveHint: DESTRUCTIVE.includes(action.id),
+        idempotentHint: action.kind === "read" || IDEMPOTENT.includes(action.id),
         openWorldHint: false,
       },
     }, async (args) => {
@@ -101,10 +108,12 @@ function serverFor(caller: ConnectionCaller): McpServer {
 }
 
 const contractValidator: NonNullable<Parameters<typeof fromJsonSchema>[1]> = {
-  getValidator: <T>(schema: unknown) => (input: unknown) =>
-    fits(input, schema as Schema)
+  getValidator: <T>(schema: unknown) => (input: unknown) => {
+    const problem = mismatch(input, schema as Schema);
+    return problem === null
       ? { valid: true as const, data: input as T, errorMessage: undefined }
-      : { valid: false as const, data: undefined, errorMessage: "Die Angaben passen nicht zum Werkzeug." },
+      : { valid: false as const, data: undefined, errorMessage: problem };
+  },
 };
 
 async function answer(

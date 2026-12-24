@@ -35,6 +35,11 @@ function statements(remove: string, restore: string): Pick<Probe, "remove" | "re
   return { remove: () => sql.unsafe(remove), restore: () => sql.unsafe(restore) };
 }
 
+const both = (a: Pick<Probe, "remove" | "restore">, b: typeof a): typeof a => ({
+  remove: async () => [await a.remove(), await b.remove()],
+  restore: async () => [await a.restore(), await b.restore()],
+});
+
 const run = async (command: string, ...args: string[]) => {
   const { success, stdout } = await new Deno.Command(command, { args, stderr: "inherit" }).output();
   if (!success) throw new Error(`${command} ${args[0]} gescheitert`);
@@ -73,7 +78,9 @@ const AUDIENCE = "intern.set_audience(jsonb)";
 const SAVE = "public.save_area(uuid, text, integer, integer, timestamptz, bytea)";
 const STOP = "public.stop_sharing(uuid, text)";
 const COUNT = "intern.count_call(uuid, timestamptz)";
-const ADD = "intern.add_change(uuid, integer, uuid, text, text, bytea, text, text, timestamptz)";
+const ADD = "intern.add_change(uuid, integer, uuid, text, text, bytea, text, text, timestamptz, boolean)";
+const CHANGE = "public.change_connection(uuid, uuid, text[], text[])";
+const NIGHT = "intern.nightly(timestamptz)";
 const REPORT = "public.report_change(uuid, uuid, text, text)";
 const DISCARD = "intern.discard_changes()";
 
@@ -633,8 +640,8 @@ const probes: Probe[] = [
     test: "Schalter mcp aus",
     ...editFile(
       "connect/connections.ts",
-      "{ admin, userId }: AppCaller, id: string): Promise<Response> {\n  const { error }",
-      '{ admin, userId, account }: AppCaller, id: string): Promise<Response> {\n  if (!account.features.mcp_read) throw new ApiError("mcp_off");\n  const { error }',
+      "{ admin, userId }: AppCaller, id: string): Promise<Response> {\n  const nothing =",
+      '{ admin, userId, account }: AppCaller, id: string): Promise<Response> {\n  if (!account.features.mcp_read) throw new ApiError("mcp_off");\n  const nothing =',
     ),
   },
   {
@@ -925,6 +932,9 @@ const probes: Probe[] = [
     file: "aendern",
     test: "Anlegen, Melden und Beenden gleichzeitig",
     ...edit(ADD, [
+      "where user_id = (select user_id from public.connections where id = p_connection) for update;",
+      "where false;",
+    ], [
       "from public.connections where id = p_connection for update;",
       "from public.connections where id = p_connection; perform pg_sleep(0.05);",
     ]),
@@ -1020,9 +1030,9 @@ const probes: Probe[] = [
     guard: "Der Nachtlauf löscht alte Änderungen",
     file: "aendern",
     test: "Nach 7 Tagen verfallen",
-    ...edit("intern.nightly(timestamptz)", [
-      "delete from public.changes where",
-      "delete from public.changes where false and",
+    ...edit(NIGHT, [
+      "delete from public.changes h where",
+      "delete from public.changes h where false and",
     ]),
   },
   {
@@ -1048,7 +1058,7 @@ const probes: Probe[] = [
     guard: "Steuerzeichen in Aufträgen",
     file: "aendern",
     test: "Abgelehnt wird alles",
-    ...editFile("mcp/changes.ts", "  if (!isUndo) requireCleanTexts(args);\n", ""),
+    ...editFile("mcp/changes.ts", "  requirePossible(args);\n", ""),
   },
   {
     guard: "Unbekannte Felder in Aufträgen",
@@ -1070,7 +1080,7 @@ const probes: Probe[] = [
   {
     guard: "Eine unlesbare Änderung hält die übrigen nicht auf",
     file: "aendern",
-    test: "Eine unlesbare Änderung",
+    test: "Unlesbare Änderungen",
     ...editFile("_shared/changes.ts", '      log("change_unreadable");', '      throw new Error("x");'),
   },
   {
@@ -1098,6 +1108,159 @@ const probes: Probe[] = [
       "springt die Seite nicht dorthin. ${CHECK_CONNECTION}",
       { restart: false },
     ),
+  },
+  {
+    guard: "Eine zurückgenommene Änderung zählt nicht als dieselbe",
+    file: "aendern",
+    test: "Eintragen, zurücknehmen",
+    ...edit(ADD, [
+      "and not exists (select from public.changes u where u.target = h.id",
+      "and not exists (select from public.changes u where false",
+    ]),
+  },
+  {
+    guard: "Eine abgelehnte Änderung zählt nicht als dieselbe",
+    file: "aendern",
+    test: "Eintragen, zurücknehmen",
+    ...edit(ADD, [
+      "or (state in ('waiting', 'needs_confirmation', 'applied')",
+      "or (state in ('waiting', 'needs_confirmation', 'applied', 'rejected')",
+    ]),
+  },
+  {
+    guard: "Wer einen Wert setzt, meint den neuesten",
+    file: "aendern",
+    test: "4, 5, doch 4",
+    ...edit(ADD, ["and not (p_replaces and exists", "and not (false and exists"]),
+  },
+  {
+    guard: "Der neueste im ganzen Bereich, nicht nur derselben Aktion",
+    file: "aendern",
+    test: "4, 5, doch 4",
+    ...edit(ADD, ["n.area = v_area and", "n.action = p_action and"]),
+  },
+  {
+    guard: "Was hinzufügt, bleibt auch nach anderem dasselbe",
+    file: "aendern",
+    test: "4, 5, doch 4",
+    ...edit(ADD, ["not (p_replaces and exists", "not (true and exists"]),
+  },
+  {
+    guard: "Unbestätigtes lässt sich zurückziehen",
+    file: "aendern",
+    test: "Vorschlag zurückziehen",
+    ...edit(ADD, [
+      "not in ('waiting', 'needs_confirmation', 'applied') then",
+      "not in ('waiting', 'applied') then",
+    ]),
+  },
+  {
+    guard: "Rücknahmen gehen auch nach der 100.",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [
+      "if p_undo is null and (select count(*) from public.changes where",
+      "if (select count(*) from public.changes where",
+    ]),
+  },
+  {
+    guard: "Rücknahmen gehen auch bei 50 offenen",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, [
+      "if p_undo is null and (select count(*) from public.changes h where",
+      "if (select count(*) from public.changes h where",
+    ]),
+  },
+  {
+    guard: "Offene Rücknahmen belegen keinen Platz",
+    file: "aendern",
+    test: "Grenzen je Verbindung: 100",
+    ...edit(ADD, ["and target is null and intern.change_state", "and intern.change_state"]),
+  },
+  {
+    guard: "Der Nachtlauf schont Änderungen mit junger Rücknahme",
+    file: "aendern",
+    test: "Nachtlauf: Eine junge",
+    ...edit(NIGHT, ["where u.target = h.id and", "where false and"]),
+  },
+  {
+    guard: "Der Nachtlauf leert Fingerabdrücke",
+    file: "aendern",
+    test: "Nach 7 Tagen verfallen",
+    ...edit(NIGHT, ["set fingerprint = null", "set fingerprint = fingerprint"]),
+  },
+  {
+    guard: "Rechte ändern sperrt zuerst das Konto",
+    file: "aendern",
+    test: "Anlegen, Melden und Beenden gleichzeitig",
+    ...both(
+      edit(CHANGE, ["perform from public.accounts where user_id = p_user for update;", ""]),
+      edit(REPORT, [
+        "if p_state = 'applied' and v_change.target is not null then",
+        "if p_state = 'applied' and v_change.target is not null then perform pg_sleep(0.1);",
+      ]),
+    ),
+  },
+  {
+    guard: "Unlesbares gilt als gescheitert",
+    file: "aendern",
+    test: "Unlesbare Änderungen",
+    ...editFile(
+      "_shared/changes.ts",
+      'unwrap(await admin.rpc("report_change", failed));',
+      "if (failed) return changes;",
+    ),
+  },
+  {
+    guard: "Tage gibt es wirklich",
+    file: "unit/aendern",
+    test: "Tage: echt",
+    ...editFile("mcp/possible.ts", "day.toISOString().slice(0, 10) !== text", "false", { restart: false }),
+  },
+  {
+    guard: "Kein Eintrag in der Zukunft",
+    file: "unit/aendern",
+    test: "Tage: echt",
+    ...editFile("mcp/possible.ts", "2 * DAY ?", "Infinity ?", { restart: false }),
+  },
+  {
+    guard: "Ein Plan beginnt am Montag",
+    file: "unit/aendern",
+    test: "Tage: echt",
+    ...editFile("mcp/possible.ts", "day.getUTCDay() === 1", "true", { restart: false }),
+  },
+  {
+    guard: "Unbekannte Übungen",
+    file: "unit/aendern",
+    test: "Übungen: aus der",
+    ...editFile("mcp/possible.ts", "!isExercise(text)", "false", { restart: false }),
+  },
+  {
+    guard: "Versteckte Zeichen in Namen",
+    file: "unit/aendern",
+    test: "Namen: Emojis",
+    ...editFile("mcp/possible.ts", "\\p{Zp}\\p{Variation_Selector}", "\\p{Zp}", { restart: false }),
+  },
+  {
+    guard: "Emojis bleiben heil",
+    file: "unit/aendern",
+    test: "Namen: Emojis",
+    ...editFile("mcp/possible.ts", ', "$1")', ', "$1\\uFE0F")', { restart: false }),
+  },
+  {
+    guard: "Namen brauchen ein sichtbares Zeichen",
+    file: "unit/aendern",
+    test: "Namen: Emojis",
+    ...editFile("mcp/possible.ts", "hasVisible(text) ?", "true ?", { restart: false }),
+  },
+  {
+    guard: "Fehler wiederholen keine Feldnamen der KI",
+    file: "unit/aendern",
+    test: "Fehler: Jeder ungültige",
+    ...editFile("mcp/mismatch.ts", "`unbekanntes Feld, ", "`unbekanntes Feld ${name}, ", {
+      restart: false,
+    }),
   },
 ];
 

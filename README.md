@@ -70,21 +70,27 @@ Die KI ändert nichts selbst. Der Server prüft den Auftrag gegen den Vertrag, h
 | Zustand | Bedeutung | Danach möglich |
 |---|---|---|
 | `waiting` | liegt bereit, die KI sieht `waiting_for_iphone` | alles |
-| `needs_confirmation` | das iPhone fragt den Nutzer | `applied`, `rejected`, `undone` |
+| `needs_confirmation` | das iPhone fragt den Nutzer | `applied`, `rejected`, `undone`. Eine Rücknahme ist auch hier möglich |
 | `applied` | ausgeführt | `undone` |
 | `rejected`, `undone` | abgelehnt, zurückgenommen | – |
 | `expired` | 7 Tage ohne Ausführung | `applied`, `rejected`, `undone`, falls es vorher geschah und die Meldung spät kommt |
 | `discarded` | Recht entzogen, die KI sieht `rejected` | wie `expired` |
 
-Rückwärts ergibt 409 `change_closed`. Mit der ersten Meldung löscht der Server den Inhalt, nach 30 Tagen die ganze Zeile. Trennen und `DELETE /sync` löschen alle Änderungen der Verbindung sofort, Verkleinern und `DELETE /sync/areas/<Bereich>` verwerfen die wartenden. Ein Trigger erledigt das in derselben Transaktion. Ein Auftrag, der dabei unterwegs ist, trägt die Nummer der Rechte von seinem Beginn und wird abgelehnt.
+Rückwärts ergibt 409 `change_closed`. Mit der ersten Meldung löscht der Server den Inhalt, nach 30 Tagen die ganze Zeile. Zeigt eine jüngere Rücknahme auf sie, bleibt sie so lange wie diese. Trennen und `DELETE /sync` löschen alle Änderungen der Verbindung sofort, Verkleinern und `DELETE /sync/areas/<Bereich>` verwerfen die wartenden. Ein Trigger erledigt das in derselben Transaktion. Ein Auftrag, der dabei unterwegs ist, trägt die Nummer der Rechte von seinem Beginn und wird abgelehnt.
 
-Derselbe Aufruf derselben KI innerhalb von 60 Sekunden ergibt dieselbe Änderung. Je Verbindung gehen 100 Änderungen am Tag (Berlin) und 50 offene.
+Derselbe Aufruf derselben KI innerhalb von 60 Sekunden ergibt dieselbe Änderung, damit eine verlorene Antwort nichts verdoppelt. Das gilt nicht, wenn die erste abgelehnt oder zurückgenommen ist. Was einen Wert setzt (`set_journal_entry`, `set_plan_status`, `change_plan`, `save_routine` mit `id`), muss dafür die neueste Änderung im Bereich sein: Bei „4, 5, doch 4“ kommen alle drei an. Je Verbindung gehen 100 Änderungen am Tag (Berlin) und 50 offene, auch Unbestätigtes zählt. Rücknahmen zählen nie.
+
+Vor dem Annehmen prüft der Server auch, was das Schema nicht ausdrückt: echte Tage, nichts später als übermorgen, Planbeginn am Montag, bekannte Übungen (`eigen-…` geht durch), keine versteckten Zeichen in Texten ([possible.ts](supabase/functions/mcp/possible.ts)). Fehler nennen die Stelle und was erwartet wird, nie das Gesendete.
+
+Die Antwort eines ändernden Werkzeugs (`change_id`, `state`, `note`) hat bewusst eine andere Form als `result` im Vertrag. Der gilt für den Assistenten in der App, wo die Änderung sofort geschieht.
 
 Was die App dabei beachten muss:
 
 - **Einmal ausführen:** `id` als Kennung des Eintrags übernehmen, erst sichern, dann melden. Ist die Kennung schon da, nur noch melden.
 - **Vor dem Ausführen** prüfen, ob die Verbindung noch besteht und das Recht noch gilt. Eine gerade abgeholte Änderung kann inzwischen verworfen sein, das weiß nur das iPhone.
-- **404 und 409 `change_closed`** nicht wiederholen. Kam die Antwort auf `needs_confirmation`, verschwindet die Karte, ohne etwas auszuführen.
+- **Jede abgeholte Änderung melden,** auch unbekannte (`rejected: unknown`). Sonst bleibt sie vorn stehen und hält andere auf.
+- **Rücknahme eines Vorschlags,** der noch wartet oder unbestätigt ist: Karte entfernen, nichts eintragen, die Rücknahme als `applied` melden. Der Vorschlag steht damit auf `undone`.
+- **400, 404 und 409 `change_closed`** nicht wiederholen. Kam die Antwort auf `needs_confirmation`, verschwindet die Karte, ohne etwas auszuführen.
 - **Abholen, bis nichts mehr kommt.** Bis zur Meldung liefert der Server dieselbe Änderung wieder.
 - **`base` fehlt:** Die KI hat den Bereich nicht gelesen. Würde etwas überschrieben, nachfragen.
 - **Fehlen Tag oder Uhrzeit** in `args`, gilt `created_at`.

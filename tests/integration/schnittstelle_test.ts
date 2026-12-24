@@ -97,6 +97,7 @@ test("Jede Funktion in public lehnt den Aufruf ab, nichts wird gebucht", async (
     p_args: null,
     p_fingerprint: "x",
     p_undo: null,
+    p_replaces: false,
     p_state: "applied",
     p_reason: null,
     event: { user: { user_metadata: { invite: code } } },

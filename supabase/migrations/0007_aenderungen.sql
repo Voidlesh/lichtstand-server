@@ -17,6 +17,7 @@ create table public.changes (
   area text not null,
   -- Verschlüsselt (_shared/crypto.ts) und nur, bis das iPhone sich dazu meldet. Eine Rücknahme hat nur target.
   args bytea,
+  -- Nur für die ersten 60 s, danach leert ihn der Nachtlauf.
   fingerprint text,
   target uuid references public.changes on delete cascade,
   base text,
@@ -76,6 +77,24 @@ $$;
 create trigger discard_changes after update of areas, write_areas, revoked_at, created_at on public.connections
 for each row execute function intern.discard_changes();
 
+-- Rechte ändern, ohne p_areas trennen. Zuerst das Konto sperren, wie report_change: Sonst könnten sich beide über
+-- mehrere Änderungen gegenseitig aufhalten. Deshalb darf auch service_role die Tabelle nicht direkt ändern.
+create function public.change_connection(p_user uuid, p_id uuid, p_areas text[], p_write_areas text[]) returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform from public.accounts where user_id = p_user for update;
+  if p_areas is null then
+    update public.connections set revoked_at = now() where id = p_id and user_id = p_user and revoked_at is null;
+  else
+    update public.connections set areas = p_areas, write_areas = p_write_areas
+    where id = p_id and user_id = p_user and revoked_at is null;
+  end if;
+  return found;
+end
+$$;
+revoke update on public.connections from service_role;
+
 create or replace function public.connection_state(p_user uuid, p_client uuid, p_issued timestamptz) returns jsonb
 language sql stable security definer set search_path = ''
 as $$
@@ -96,11 +115,13 @@ as $$
   where id = p_connection and p_area = any (write_areas)
 $$;
 
--- Nimmt eine Änderung an oder sagt, warum nicht (code). Dieselbe innerhalb von 60 s ergibt die vorhandene (repeated).
+-- Nimmt eine Änderung an oder sagt, warum nicht (code). Dieselbe innerhalb von 60 s ergibt die vorhandene (repeated),
+-- außer sie wurde abgelehnt oder zurückgenommen. p_replaces: Sie setzt einen Wert. Dann zählt nur die neueste im
+-- Bereich, sonst ginge bei „4, 5, doch 4“ die letzte verloren.
 -- p_undo: Anfang der Kennung einer eigenen Änderung, dann fehlen Bereich, Argumente und Fingerabdruck.
 create function intern.add_change(
   p_connection uuid, p_rights int, p_id uuid, p_action text, p_area text, p_args bytea, p_fingerprint text,
-  p_undo text, p_now timestamptz
+  p_undo text, p_now timestamptz, p_replaces boolean default false
 ) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -136,9 +157,14 @@ begin
   end if;
 
   if p_undo is null then
-    select * into v_known from public.changes
+    select * into v_known from public.changes h
     where connection_id = p_connection and action = p_action and fingerprint = p_fingerprint
       and created_at > p_now - interval '60 seconds'
+      and (state = 'discarded' or (state in ('waiting', 'needs_confirmation', 'applied')
+        and not exists (select from public.changes u where u.target = h.id
+          and intern.change_state(u, p_now) in ('waiting', 'needs_confirmation', 'applied'))
+        and not (p_replaces and exists (select from public.changes n
+          where n.connection_id = p_connection and n.area = v_area and n.number > h.number))))
     order by number desc limit 1;
   else
     select * into v_known from public.changes h
@@ -154,19 +180,20 @@ begin
     if v_target.target is not null then
       return '{"code": "is_undo"}';
     end if;
-    -- Was noch auf das iPhone wartet, führt es zuerst aus und nimmt es dann zurück.
-    if intern.change_state(v_target, p_now) not in ('waiting', 'applied') then
+    -- Auch Unbestätigtes: Das iPhone entfernt dann die Karte und meldet die Rücknahme als applied.
+    if intern.change_state(v_target, p_now) not in ('waiting', 'needs_confirmation', 'applied') then
       return jsonb_build_object('code', 'cannot_undo_' || intern.change_state(v_target, p_now));
     end if;
   end if;
 
-  if (select count(*) from public.changes
-    where connection_id = p_connection and intern.berlin_day(created_at) = v_day) >= 100 then
+  -- Rücknahmen zählen nicht: Wer sich vertan hat, soll gerade dann aufräumen können. Je Änderung gibt es nur eine.
+  if p_undo is null and (select count(*) from public.changes where connection_id = p_connection
+    and target is null and intern.berlin_day(created_at) = v_day) >= 100 then
     return jsonb_build_object('code', 'too_many', 'wait',
       ceil(extract(epoch from (v_day + 1)::timestamp at time zone 'Europe/Berlin' - p_now)));
   end if;
-  if (select count(*) from public.changes h where connection_id = p_connection
-    and intern.change_state(h, p_now) in ('waiting', 'needs_confirmation')) >= 50 then
+  if p_undo is null and (select count(*) from public.changes h where connection_id = p_connection
+    and target is null and intern.change_state(h, p_now) in ('waiting', 'needs_confirmation')) >= 50 then
     return '{"code": "too_many_open"}';
   end if;
 
@@ -179,11 +206,12 @@ $$;
 
 create function public.add_change(
   p_connection uuid, p_rights int, p_id uuid, p_action text, p_area text, p_args bytea, p_fingerprint text,
-  p_undo text
+  p_undo text, p_replaces boolean
 ) returns jsonb
 language sql volatile security definer set search_path = ''
 as $$
-  select intern.add_change(p_connection, p_rights, p_id, p_action, p_area, p_args, p_fingerprint, p_undo, now())
+  select intern.add_change(p_connection, p_rights, p_id, p_action, p_area, p_args, p_fingerprint, p_undo, now(),
+    p_replaces)
 $$;
 
 -- Für die KI: zuerst Offenes, dann das Neueste. Ohne Inhalte.
@@ -250,7 +278,8 @@ end
 $$;
 
 grant execute on function public.note_read(uuid, text, text),
-  public.add_change(uuid, int, uuid, text, text, bytea, text, text), public.own_changes(uuid),
+  public.change_connection(uuid, uuid, text[], text[]),
+  public.add_change(uuid, int, uuid, text, text, bytea, text, text, boolean), public.own_changes(uuid),
   public.waiting_changes(uuid), public.report_change(uuid, uuid, text, text) to service_role;
 
 -- Das biologische Alter nennt auch Alkohol und Rauchen aus dem Journal. Endet dessen Freigabe, gilt der vorhandene
@@ -283,12 +312,32 @@ for each row execute function intern.renew_area();
 create or replace function intern.nightly(p_now timestamptz) returns void
 language plpgsql security definer set search_path = ''
 as $$
+declare
+  v_users uuid[];
 begin
   begin
     delete from auth.users u using public.accounts a
     where a.user_id = u.id and a.last_seen < intern.berlin_day(p_now) - 180;
   exception when others then
     raise warning 'nachtlauf accounts %', sqlstate;
+  end;
+  begin
+    -- Vor den übrigen Schritten, denn auch hier kommt das Konto zuerst. Ist eines gerade beschäftigt, ist es morgen dran.
+    select array_agg(user_id) into v_users from (
+      select user_id from public.accounts a
+      where exists (select from public.changes where user_id = a.user_id) for update skip locked
+    ) locked;
+    -- Eine alte Änderung bleibt, solange eine jüngere Rücknahme auf sie zeigt, sonst verschwände die mit.
+    delete from public.changes h where user_id = any (v_users) and created_at < p_now - interval '30 days'
+      and not exists (select from public.changes u
+        where u.target = h.id and u.created_at >= p_now - interval '30 days');
+    update public.changes set state = 'expired', args = null, decided_at = p_now
+    where user_id = any (v_users) and state in ('waiting', 'needs_confirmation')
+      and created_at <= p_now - interval '7 days';
+    update public.changes set fingerprint = null
+    where user_id = any (v_users) and fingerprint is not null and created_at < p_now - interval '60 seconds';
+  exception when others then
+    raise warning 'nachtlauf changes %', sqlstate;
   end;
   begin
     delete from public.requests where day < intern.berlin_day(p_now) - 90;
@@ -317,13 +366,6 @@ begin
     where not exists (select from auth.oauth_clients where id = u.client_id and deleted_at is null);
   exception when others then
     raise warning 'nachtlauf connections %', sqlstate;
-  end;
-  begin
-    delete from public.changes where created_at < p_now - interval '30 days';
-    update public.changes set state = 'expired', args = null, decided_at = p_now
-    where state in ('waiting', 'needs_confirmation') and created_at <= p_now - interval '7 days';
-  exception when others then
-    raise warning 'nachtlauf changes %', sqlstate;
   end;
 end
 $$;

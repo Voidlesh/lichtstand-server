@@ -3,6 +3,7 @@
 import type { Json } from "./body.ts";
 import { fingerprint, open, seal } from "./crypto.ts";
 import { type AddedChange, type Admin, unwrap } from "./db.ts";
+import { ApiError } from "./http.ts";
 import { log } from "./log.ts";
 
 /** Was das iPhone melden kann und mit welchen Gründen. Feste Kennungen, damit keine Werte mitkommen. */
@@ -23,6 +24,11 @@ export const REPORTS: Record<string, readonly string[]> = {
   ],
   undone: [],
 };
+
+/** Diese setzen einen Wert, die übrigen fügen etwas hinzu. */
+const replaces = (action: string, args: Json) =>
+  ["set_journal_entry", "set_plan_status", "change_plan"].includes(action) ||
+  (action === "save_routine" && args.id !== undefined);
 
 const placeOf = (id: string) => `change:${id}`;
 
@@ -60,6 +66,7 @@ export async function addChange(
       p_args: await seal(userId, placeOf(id), JSON.stringify(args)),
       p_fingerprint: await fingerprint(userId, `${action}|${canonical(args)}`),
       p_undo: null,
+      p_replaces: replaces(action, args),
     }),
   );
 }
@@ -80,6 +87,7 @@ export async function addUndo(
       p_args: null,
       p_fingerprint: null,
       p_undo: target,
+      p_replaces: false,
     }),
   );
 }
@@ -95,22 +103,37 @@ export interface WaitingChange {
   created_at: string;
 }
 
+/** Unlesbares (anderer DATA_KEY) gilt als gescheitert. Sonst stünde es 7 Tage vorn und hielte die übrigen auf. */
 export async function waitingChanges(admin: Admin, userId: string): Promise<WaitingChange[]> {
-  const changes: WaitingChange[] = [];
-  for (
-    const { args, target, base, ...change } of unwrap(await admin.rpc("waiting_changes", { p_user: userId }))
-  ) {
-    try {
-      changes.push({
-        ...change,
-        created_at: wholeSeconds(change.created_at),
-        args: target ? { change_id: target } : JSON.parse(await open(userId, placeOf(change.id), args!)),
-        ...base !== null && { base },
-      });
-    } catch {
-      // Eine unlesbare Zeile (anderer DATA_KEY) hält die übrigen nicht auf.
+  while (true) {
+    const rows = unwrap(await admin.rpc("waiting_changes", { p_user: userId }));
+    const changes: WaitingChange[] = [];
+    for (const { args, target, base, ...change } of rows) {
+      const readable = target ? { change_id: target } : await openArgs(userId, change.id, args!);
+      if (readable) {
+        changes.push({
+          ...change,
+          created_at: wholeSeconds(change.created_at),
+          args: readable,
+          ...base !== null && { base },
+        });
+        continue;
+      }
       log("change_unreadable");
+      const failed = { p_user: userId, p_id: change.id, p_state: "rejected", p_reason: "internal" };
+      unwrap(await admin.rpc("report_change", failed));
     }
+    // War alles unlesbar, warten dahinter vielleicht noch andere. Leer heißt für die App: fertig.
+    if (changes.length > 0 || rows.length === 0) return changes;
   }
-  return changes;
+}
+
+async function openArgs(userId: string, id: string, stored: string): Promise<Json | null> {
+  try {
+    return JSON.parse(await open(userId, placeOf(id), stored));
+  } catch (caught) {
+    // Fehlt der Schlüssel ganz, ist der Server falsch eingerichtet und nicht die Änderung kaputt.
+    if (caught instanceof ApiError) throw caught;
+    return null;
+  }
 }

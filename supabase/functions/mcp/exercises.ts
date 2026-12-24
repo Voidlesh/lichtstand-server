@@ -68,6 +68,9 @@ const LIBRARY = (Object.values(EXERCISES).at(-1) as Exercise[]).map((exercise) =
   };
 }).sort((a, b) => a.exercise.name.localeCompare(b.exercise.name, "de"));
 
+const IDS = new Set(LIBRARY.map(({ exercise }) => exercise.id));
+export const isExercise = (id: string): boolean => IDS.has(id);
+
 /** Kleiner ist besser, null passt nicht: genauer Name, alle Wörter im Namen, sonst irgendwo, zuletzt mitten im Wort. */
 function rank({ name, other }: (typeof LIBRARY)[number], query: string[]): number | null {
   if (name.join(" ") === query.join(" ")) return 0;

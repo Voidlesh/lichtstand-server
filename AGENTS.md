@@ -26,6 +26,8 @@
 | Ändern nur mit Schreibrecht für den Bereich, geprüft in der Werkzeugliste und noch einmal in SQL | `aendern_test.ts`, `unit/aendern_test.ts`, Gegenprobe |
 | Zustände einer Änderung laufen nur vorwärts, „ausgeführt“ sagt nur das iPhone | `report_change`, `aendern_test.ts`, Gegenprobe |
 | Endet ein Recht, verwirft ein Trigger auf `connections` Wartendes. Wer Änderungen anlegt, gibt `rights_number` vom Beginn mit | `aendern_test.ts` (jeder Weg, auch gleichzeitig), Gegenprobe |
+| `connections` ändern nur SQL-Funktionen, die zuerst `accounts` sperren | kein `update`-Recht für `service_role`, `aendern_test.ts` (gleichzeitig), Gegenprobe |
+| Fehler an die KI nennen Stelle und Erwartung, nie den gesendeten Wert oder Feldnamen | `mismatch.ts`, `possible.ts`, `unit/aendern_test.ts`, Gegenprobe |
 | Alkohol und Rauchen stehen in `body` nur mit lesbarem Journal: Erlaubnisliste `MARKERS` | `unit/aendern_test.ts`, `aendern_test.ts`, Gegenprobe |
 | Hinweise an die KI schreibt der Server, `guide` der App kommt nie durch | `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | `/verbinden` behält `Cross-Origin-Opener-Policy: unsafe-none`, sonst erfährt ChatGPT nichts von der Verbindung | `tests/seite` („Als Popup“), Gegenprobe |
