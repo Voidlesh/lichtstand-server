@@ -1,13 +1,17 @@
 // Wohin eine KI nach der Anmeldung zurückspringen darf. Immer die ganze Adresse: Auf demselben Server kann auch
 // etwas Fremdes liegen. Welcher Dienst es ist, sagt nur sie, der Name der KI ist frei erfunden.
 
-const PORT = "[1-9][0-9]{0,4}";
+/** 1 bis 65535. */
+const PORT = "([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])";
 
 const SERVICES: [address: RegExp, label: string][] = [
   [/^https:\/\/claude\.ai\/api\/mcp\/auth_callback$/, "Claude"],
   [/^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,100}$/, "ChatGPT"],
   [/^https:\/\/chatgpt\.com\/connector_platform_oauth_redirect$/, "ChatGPT"],
-  [new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}/callback$`), "Programm auf einem Computer"],
+  [
+    new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}(/oauth)?/callback$`),
+    "Programm auf einem Computer",
+  ],
 ];
 
 /** Null: nicht erlaubt. */

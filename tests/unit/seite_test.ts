@@ -16,6 +16,10 @@ Deno.test("Seite und Server erlauben dieselben Adressen", () => {
     "https://chatgpt.com/connector_platform_oauth_redirect",
     "http://localhost:1234/callback",
     "http://127.0.0.1:65535/callback",
+    "http://127.0.0.1:65536/callback",
+    "http://localhost:99999/callback",
+    "http://localhost:6274/oauth/callback",
+    "http://localhost:6274/auth/callback",
     "https://claude.ai/api/mcp/auth_callback2",
     "https://claude.ai.example/api/mcp/auth_callback",
     "https://chatgpt.com/connector/oauth/a/b",
@@ -59,6 +63,7 @@ Deno.test("Seite: strenge Kopfzeilen, nichts von außen, kein Skript im HTML", (
     assert(policy.includes(part), part);
   }
   assertFalse(/unsafe|\*/.test(policy));
+  assertEquals(value("Cross-Origin-Opener-Policy"), undefined, "steht je Seite einmal, nicht doppelt");
   assertEquals([value("Referrer-Policy"), value("Cache-Control")], ["no-referrer", "no-store"]);
   for (const name of ["index.html", "verbinden/index.html"]) {
     const html = read(name);

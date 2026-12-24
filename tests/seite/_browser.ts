@@ -10,8 +10,14 @@ const built = await new Deno.Command(Deno.execPath(), {
 }).output();
 assert(built.success, new TextDecoder().decode(built.stderr));
 
-const { headers: [{ headers }] } = JSON.parse(await Deno.readTextFile(`${ROOT}/vercel.json`));
-const HEADERS = headers.map(({ key, value }: { key: string; value: string }) => [key, value]);
+interface Rule {
+  source: string;
+  headers: { key: string; value: string }[];
+}
+const RULES: Rule[] = JSON.parse(await Deno.readTextFile(`${ROOT}/vercel.json`)).headers;
+const headersFor = (path: string) =>
+  RULES.filter(({ source }) => new RegExp(`^${source}$`).test(path || "/"))
+    .flatMap(({ headers }) => headers.map(({ key, value }): [string, string] => [key, value]));
 const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
   js: "text/javascript",
@@ -25,7 +31,9 @@ async function serve(req: Request): Promise<Response> {
   const file = /\.\w+$/.test(path) ? path : `${path}/index.html`;
   const body = await Deno.readFile(ROOT + file).catch(() => null);
   if (!body) return new Response(null, { status: 404 });
-  return new Response(body, { headers: [...HEADERS, ["content-type", TYPES[file.split(".").at(-1)!]!]] });
+  return new Response(body, {
+    headers: [...headersFor(path), ["content-type", TYPES[file.split(".").at(-1)!]!]],
+  });
 }
 
 /** Ordner für die Bilder. Ohne ihn wird nur geprüft. */
@@ -83,6 +91,7 @@ export function testPage(
   name: string,
   fn: (window: Window, browser: Browser) => Promise<void>,
   options: BrowserContextOptions = {},
+  target = "https://claude.ai/api/mcp/auth_callback?",
 ): void {
   test(name, async () => {
     const server = Deno.serve({ port: 3000, hostname: "127.0.0.1", onListen() {} }, serve);
@@ -92,7 +101,7 @@ export function testPage(
       await fn(window, browser);
       assertEquals(window.complaints, []);
       assertEquals(
-        window.outside.filter((url) => !url.startsWith("https://claude.ai/api/mcp/auth_callback?")),
+        window.outside.filter((url) => !url.startsWith(target)),
         [],
       );
     } finally {

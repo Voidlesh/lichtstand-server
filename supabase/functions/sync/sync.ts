@@ -27,6 +27,7 @@ export async function sync(req: Request): Promise<Response> {
 async function replaceArea(req: Request, { userId, account, admin }: AppCaller, area: string): Promise<void> {
   if (account.blocked) throw new ApiError("blocked");
   if (!account.features.sync) throw new ApiError("sync_off");
+  const started = unwrap(await admin.rpc("start_upload", {}));
   const body = await readJson(req, MAX_AREA_BYTES + ENVELOPE_BYTES, "area_too_large");
   const { schema, as_of, data } = fields(body, ["schema", "as_of", "data"]);
   if (!Number.isInteger(schema) || typeof as_of !== "string") reject();
@@ -39,5 +40,5 @@ async function replaceArea(req: Request, { userId, account, admin }: AppCaller, 
     reject();
   }
   if (data.schema !== schema || data.as_of !== as_of) reject();
-  await saveArea(admin, userId, area, data);
+  await saveArea(admin, userId, area, data, started);
 }

@@ -38,6 +38,24 @@ const BODY_AGE = [
   "week_change_years",
 ];
 
+const GUIDE = "Fehlende Werte wurden nicht gemessen, sie sind nicht 0. Einheiten stehen im Feldnamen.";
+
+/** Hinweise für die KI. Was die App dazu schickt, verwirft der Server: Es käme sonst als Anweisung an. */
+const GUIDES: Record<string, string> = {
+  sleep: "Eine Nacht zählt zu dem Tag, an dem man aufwacht. score 0 bis 100, höher ist besser. " +
+    "need_min ist der persönliche Bedarf, debt_min das gewichtete Defizit der letzten 14 Nächte.",
+  recovery: "score 0 bis 100, höher ist besser. parts sind die Bestandteile mit ihren Punkten.",
+  load:
+    "score 0 bis 100 wächst über den Tag, target_low bis target_high ist das Tagesziel. form ist fitness minus fatigue.",
+  stress: "stress 0 bis 100, niedriger ist ruhiger. energy 0 bis 100, höher ist besser.",
+  vitals: "usual ist der persönliche übliche Bereich. Keine Diagnose daraus ableiten.",
+  training: "Einheiten ändern nur mit id und revision. weekday 1 ist Montag. done heißt erledigt.",
+  nutrition: "Ein Tag ohne kcal wurde nicht eingetragen, er heißt nicht gefastet. goals sind die Tagesziele.",
+  journal:
+    "value: yes_no 1 oder 0, scale 1 bis 5, amount Menge. insights zeigen Unterschiede, keine Ursachen. not_shared zählt eigene, nicht freigegebene Einträge.",
+  body: "Eine Schätzung aus Alltag, Schlaf und Fitness, keine Untersuchung. years negativ macht jünger.",
+};
+
 const pick = (from: Json, names: string[]): Json =>
   Object.fromEntries(names.filter((name) => Object.hasOwn(from, name)).map((name) => [name, from[name]]));
 
@@ -48,15 +66,22 @@ export function read(tool: string, args: Json, areas: Map<string, StoredArea>, n
   // Der älteste Stand zählt, sonst wirkten alte Werte frisch.
   const oldest = stored.reduce((a, b) => ageOf(a, now) >= ageOf(b, now) ? a : b);
   const minutes = Math.floor(ageOf(oldest, now) / 60_000);
-  const answer = (data: Json, note?: string) =>
+  const answer = (data: Json, note?: string, partial_day?: string) =>
     JSON.stringify(
       {
         as_of: oldest.data.as_of,
         age_minutes: minutes,
-        // Der letzte übertragene Tag war beim Übertragen noch nicht zu Ende.
-        today_is_partial: true,
-        freshness_note: freshness(minutes),
-        guide: guideOf(stored),
+        // Dieser Tag war beim Übertragen noch nicht zu Ende. Steht er nicht in der Antwort, fehlt das Feld.
+        ...partial_day && { partial_day },
+        freshness_note: [freshness(minutes), nothingToday(areas, now)].filter(Boolean).join(" "),
+        guide: [
+          GUIDE,
+          ...partial_day ? ["partial_day ist noch nicht vollständig."] : [],
+          ...[...areas.keys()].map((area) => GUIDES[area]),
+        ].join(" "),
+        ...areas.size > 1 && {
+          area_as_of: Object.fromEntries([...areas].map(([name, { data }]) => [name, data.as_of])),
+        },
         ...note && { note },
         data,
       },
@@ -64,12 +89,14 @@ export function read(tool: string, args: Json, areas: Map<string, StoredArea>, n
     );
 
   if (tool === "get_overview") {
-    return bounded(answer({
+    const today = stored.map(({ data }) => data.today).sort().at(-1)!;
+    const overview = {
       as_of: oldest.data.as_of,
       is_demo: false,
-      today: stored.map(({ data }) => data.today).sort().at(-1),
+      today,
       areas: Object.fromEntries([...areas].map(([name, { data }]) => [name, data.overview])),
-    }));
+    };
+    return bounded(answer(overview, undefined, today));
   }
   const { data } = oldest;
   if (tool === "get_body_age") return bounded(answer(pick(data, BODY_AGE)));
@@ -81,13 +108,36 @@ export function read(tool: string, args: Json, areas: Map<string, StoredArea>, n
   const rows = (data[list] as Row[]).filter(({ date }) => period.from <= date && date <= period.to)
     .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   const build = (kept: Row[], note?: string) =>
-    answer({ ...period, today: data.today, ...pick(data, keep), [list]: kept }, note);
+    answer(
+      { ...period, today: data.today, ...pick(data, keep), [list]: kept },
+      note,
+      kept.some(({ date }) => date === data.today) ? data.today : undefined,
+    );
   return longestThatFits(rows, build);
 }
 
-const ageOf = ({ data, updated_at }: StoredArea, now: number): number =>
-  // Geht die Uhr des iPhones vor, zählt der Zeitpunkt der Übertragung.
-  Math.max(0, now - Math.min(Date.parse(data.as_of), Date.parse(updated_at)));
+/** Geht die Uhr des iPhones vor, zählt der Zeitpunkt der Übertragung. */
+const sentAt = ({ data, updated_at }: StoredArea): number =>
+  Math.min(Date.parse(data.as_of), Date.parse(updated_at));
+
+const ageOf = (area: StoredArea, now: number): number => Math.max(0, now - sentAt(area));
+
+/** Tag dieses Zeitpunkts dort, wo das iPhone beim Übertragen war. */
+function dayAt(time: number, as_of: string): string {
+  const [, sign, hours, minutes] = /([+-])(\d\d):(\d\d)$/.exec(as_of) ?? [, "+", "0", "0"];
+  const offset = (Number(hours) * 60 + Number(minutes)) * 60_000;
+  return new Date(time + (sign === "-" ? -offset : offset)).toISOString().slice(0, 10);
+}
+
+/** Sonst hielte die KI den letzten übertragenen Tag für heute. */
+function nothingToday(areas: Map<string, StoredArea>, now: number): string | null {
+  const missing = [...areas].filter(([, area]) =>
+    dayAt(sentAt(area), area.data.as_of) < dayAt(now, area.data.as_of)
+  ).map(([name]) => name);
+  if (missing.length === 0) return null;
+  const where = missing.length === areas.size ? "" : ` bei ${missing.join(", ")}`;
+  return `Für heute ist noch nichts übertragen${where}.`;
+}
 
 function freshness(minutes: number): string {
   const days = Math.floor(minutes / 1440);
@@ -98,11 +148,6 @@ function freshness(minutes: number): string {
     ? minutes === 1 ? "1 Minute" : `${minutes} Minuten`
     : `${Math.floor(minutes / 60)} Stunden`;
   return `Stand vom iPhone, ${age} alt. Neuere Werte kommen erst, wenn die App wieder läuft.`;
-}
-
-/** Jeder Bereich bringt eigene Hinweise mit, gemeinsame Sätze nur einmal. */
-function guideOf(stored: StoredArea[]): string {
-  return [...new Set(stored.flatMap(({ data }) => data.guide.split(/(?<=\.) /)))].join(" ");
 }
 
 function withoutControls(text: string): string {

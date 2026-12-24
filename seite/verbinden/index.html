@@ -33,14 +33,15 @@
         <form data-view="code" novalidate hidden>
           <h2 tabindex="-1">Code aus Lichtstand</h2>
           <p
-            id="where">Öffne Lichtstand auf deinem iPhone, dann Einstellungen, Deine eigene KI, Verbinden. Gib hier den
-          Code ein.</p>
+            id="where">Tippe den Code ein, den Lichtstand auf deinem iPhone zeigt.</p>
           <label for="code">Code</label>
           <input id="code" name="code" type="text" placeholder="XXXX-XXXX" maxlength="12" autocomplete="off"
             autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"
             aria-describedby="where problem">
           <p id="problem" class="problem" role="alert"></p>
           <button type="submit">Weiter</button>
+          <p
+            class="hint"><strong>Noch keinen Code?</strong> Hol ihn zuerst in Lichtstand unter Einstellungen, Deine eigene KI, Verbinden. Starte danach die Verbindung in deiner KI noch einmal.</p>
           <p
             class="warning">Gib den Code nur ein, wenn du gerade selbst eine KI verbindest. Lichtstand fragt dich nie per
           Nachricht danach.</p>

@@ -49,7 +49,7 @@ test("Der gedachte Weg: Code, Zahl, Erlauben, Token, Werkzeuge", async () => {
   const target = await app.consent(fresh);
   expect(await app.approve(target, ["sleep", "journal"], ["journal"]), 204, null);
   assertEquals((await page.poll(poll)).body, { state: "approved", redirect_url: target });
-  assertEquals((await page.poll(poll)).body, { state: "expired" }, "Adresse gibt es genau einmal");
+  assertEquals((await page.poll(poll)).body.redirect_url, target, "falls die erste Antwort verloren ging");
   assertEquals((await app.current()).state, "approved");
 
   const { body: { access_token } } = await ai.exchange(target);
@@ -142,6 +142,7 @@ test("Angriff: gefälschter Name. Nur ganze Adressen der Liste, und der Dienst k
     ["https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT"],
     ["http://localhost:51234/callback", "Programm auf einem Computer"],
     ["http://127.0.0.1:8080/callback", "Programm auf einem Computer"],
+    ["http://localhost:6274/oauth/callback", "Programm auf einem Computer"],
   ];
   const bad = [
     "https://boese.example/cb",
@@ -156,6 +157,8 @@ test("Angriff: gefälschter Name. Nur ganze Adressen der Liste, und der Dienst k
     "https://chatgpt.com/g/connector_platform_oauth_redirect",
     "http://localhost:51234/callback/x",
     "http://localhost:51234/other",
+    "http://localhost:51234/oauth/callback/x",
+    "http://localhost:51234/auth/callback",
     "http://127.0.0.1:8080/callback2",
     "https://localhost:51234/callback",
     "http://localhost/callback",
@@ -421,6 +424,61 @@ test("Zwei gleichzeitig mit einem Code: nie zwei Vorgänge", async () => {
   }
 });
 
+test("Gleichzeitig bestätigen, erlauben und abfragen: genau eine Verbindung, überall dieselbe Adresse", async () => {
+  const app = await App.signedIn();
+  for (let round = 0; round < 3; round++) {
+    const ai = await Ai.register();
+    const { poll, number } = await app.code().then(async (code) =>
+      (await page.claim(await ai.begin(), code)).body
+    );
+    const confirmed = await Promise.all([1, 2, 3, 4].map(() => app.confirm(number)));
+    assertEquals(confirmed.map(({ status }) => status).sort(), [200, 409, 409, 409]);
+    const { authorization_id } = confirmed.find(({ status }) => status === 200)!.body;
+    const target = await app.consent(authorization_id);
+    const [approved, polled] = await Promise.all([
+      Promise.all([1, 2, 3, 4].map(() => app.approve(target))),
+      Promise.all([1, 2, 3, 4].map(() => page.poll(poll))),
+    ]);
+    assertEquals(approved.filter(({ status }) => status === 204).length, 1);
+    for (const { body } of polled) {
+      if (body.state === "approved") assertEquals(body.redirect_url, target);
+      else assertEquals(body, { state: "confirmed", reason: null });
+    }
+    assertEquals((await page.poll(poll)).body.redirect_url, target);
+    assertEquals(await connectionCount(app), round + 1);
+  }
+});
+
+test("Richtige und falsche Zahl gleichzeitig: Danach ist der Vorgang bestätigt oder tot, nie beides", async () => {
+  const app = await App.signedIn();
+  for (let round = 0; round < 5; round++) {
+    const code = await app.code();
+    const { number } = (await page.claim(await (await Ai.register()).begin(), code)).body;
+    const wrong = number === 99 ? 98 : number + 1;
+    const [right, other] = await Promise.all([app.confirm(number), app.confirm(wrong)]);
+    const { state } = await app.current();
+    if (right.status === 200) assertEquals([other.body.code, state], ["not_ready", "confirmed"]);
+    else assertEquals([right.body.code, other.body.code, state], ["wrong_number", "wrong_number", "denied"]);
+  }
+});
+
+test("Zustimmung von Konto A mit dem Vorgang von Konto B: Keiner kommt an Werte des anderen", async () => {
+  const [a, b] = [await App.signedIn(), await App.signedIn()];
+  const ai = await Ai.register();
+  const code = await b.code();
+  const { poll, number } = (await page.claim(await ai.begin(), code)).body;
+  const { authorization_id } = (await b.confirm(number)).body;
+  const target = await a.consent(authorization_id);
+  expect(await a.approve(target ?? `${CLAUDE}?code=x`), 409, "not_ready");
+  await nothingGained(b, poll);
+  // Selbst wenn B die fremde Zustimmung abliefert, bekommt die KI kein Token: A hat keine Verbindung.
+  if (target) {
+    await b.approve(target);
+    assert((await ai.exchange(target)).status >= 400);
+  }
+  assertEquals(await connectionCount(a), 0);
+});
+
 test("Pfade, Methoden und unbekannte Felder", async () => {
   const app = await App.signedIn();
   expect(await app.call("connect"), 404, "not_found");
@@ -437,20 +495,31 @@ test("Pfade, Methoden und unbekannte Felder", async () => {
   expect(await reply(fetch(`${API}/functions/v1/connect/pairings`, { method: "POST" })), 401, "unauthorized");
 });
 
-test("Aufräumen: alte ungenutzte Programme verschwinden, verbundene und neue bleiben", async () => {
+test("Aufräumen: nie verbundene und lange getrennte Programme verschwinden, die anderen bleiben", async () => {
   const app = await App.signedIn();
   const [unused, fresh, used] = [await Ai.register(), await Ai.register(), await connectAi(app)];
-  await sql`update auth.oauth_clients set created_at = now() - interval '91 days'
-    where id in (${unused.clientId}, ${used.ai.clientId})`;
+  // Getrennt oder mit dem Konto gelöscht, die Verbindung selbst ist schon weggeräumt.
+  const [recent, longAgo, gone] = [await connectAi(app), await connectAi(app), await App.signedIn()];
+  const deleted = await connectAi(gone);
+  for (const { id } of [recent, longAgo]) await app.disconnect(id);
+  await gone.call("account", { method: "DELETE" });
+  await sql`update public.used_clients set changed_at = now() - interval '179 days'
+    where client_id = ${recent.ai.clientId}`;
+  await sql`update public.used_clients set changed_at = now() - interval '181 days'
+    where client_id in (${longAgo.ai.clientId}, ${used.ai.clientId})`;
+  await sql`delete from public.connections where revoked_at is not null and user_id = ${app.session.userId}`;
+  const all = [unused.clientId, ...[used, recent, longAgo, deleted].map(({ ai }) => ai.clientId)];
+  await sql`update auth.oauth_clients set created_at = now() - interval '200 days' where id = any(${all})`;
   await app.code();
   const left = async () => {
     const rows = await sql`select id from auth.oauth_clients where deleted_at is null
-      and id in (${unused.clientId}, ${fresh.clientId}, ${used.ai.clientId})`;
+      and id = any(${[...all, fresh.clientId]})`;
     return rows.map(({ id }) => id).sort();
   };
   const end = Date.now() + 10_000;
-  while ((await left()).length > 2 && Date.now() < end) await new Promise((next) => setTimeout(next, 200));
-  assertEquals(await left(), [fresh.clientId, used.ai.clientId].sort());
+  while ((await left()).length > 4 && Date.now() < end) await new Promise((next) => setTimeout(next, 200));
+  const staying = [fresh.clientId, used.ai.clientId, recent.ai.clientId, deleted.ai.clientId];
+  assertEquals(await left(), staying.sort());
 });
 
 test("Nachtlauf: alte Werte, Codes und getrennte Verbindungen gehen, laufende bleiben", async () => {

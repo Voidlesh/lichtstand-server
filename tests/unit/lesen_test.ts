@@ -105,6 +105,9 @@ Deno.test("Bereiche: Das Schema benutzt nur, was der Server prüft", () => {
 Deno.test("Adressen: nur die ganze, und das Ziel muss dazu passen", () => {
   const claude = "https://claude.ai/api/mcp/auth_callback";
   assertEquals(serviceOf(claude), "Claude");
+  for (const port of [1, 80, 9999, 10000, 59999, 64999, 65499, 65529, 65535]) {
+    assertEquals(serviceOf(`http://localhost:${port}/callback`), "Programm auf einem Computer", String(port));
+  }
   for (
     const wrong of [
       `${claude}\n`,
@@ -114,6 +117,8 @@ Deno.test("Adressen: nur die ganze, und das Ziel muss dazu passen", () => {
       "https://claude.ai:444/api/mcp/auth_callback",
       "https://claudeXai/api/mcp/auth_callback",
       "http://localhost:0/callback",
+      "http://localhost:65536/callback",
+      "http://localhost:099/callback",
       "http://localhost:80@boese.example/callback",
       "http://127.0.0.2:80/callback",
       "http://127x0x0x1:80/callback",
@@ -185,8 +190,14 @@ Deno.test("Alter: Minuten, Stunden, ab 24 Stunden die Warnung, der älteste Bere
   assertStringIncludes(note(at("2026-06-17T19:00:00+02:00")), "Stand vom iPhone, 95 Minuten alt.");
   assertStringIncludes(note(at("2026-06-17T20:34:00+02:00")), "1 Minute alt");
   assertStringIncludes(note(at("2026-06-17T10:00:00+02:00")), "10 Stunden alt");
-  assertEquals(note(at("2026-06-16T20:35:00+02:00")), "Achtung, die Werte sind einen Tag alt. Sag das dazu.");
-  assertEquals(note(at("2026-06-10T20:35:00+02:00")), "Achtung, die Werte sind 7 Tage alt. Sag das dazu.");
+  assertEquals(
+    note(at("2026-06-16T20:35:00+02:00")),
+    "Achtung, die Werte sind einen Tag alt. Sag das dazu. Für heute ist noch nichts übertragen.",
+  );
+  assertEquals(
+    note(at("2026-06-10T20:35:00+02:00")),
+    "Achtung, die Werte sind 7 Tage alt. Sag das dazu. Für heute ist noch nichts übertragen.",
+  );
   assertStringIncludes(note(at("2030-01-01T00:00:00Z", "2026-06-17T20:00:00+02:00")), "35 Minuten alt");
 
   const both = answer("get_overview", {}, ["sleep", at("2026-06-15T20:35:00+02:00")], [
@@ -195,7 +206,40 @@ Deno.test("Alter: Minuten, Stunden, ab 24 Stunden die Warnung, der älteste Bere
   ]);
   assertEquals([both.as_of, both.data.as_of], ["2026-06-15T20:35:00+02:00", "2026-06-15T20:35:00+02:00"]);
   assertStringIncludes(both.freshness_note, "2 Tage");
+  assertStringIncludes(both.freshness_note, "Für heute ist noch nichts übertragen bei sleep.");
+  assertEquals(both.area_as_of, { sleep: "2026-06-15T20:35:00+02:00", load: "2026-06-17T19:00:00+02:00" });
   assertEquals(both.guide.split("Fehlende Werte").length, 2, "gemeinsame Hinweise nur einmal");
+});
+
+Deno.test("Hinweise schreibt der Server, ein guide aus der App kommt nicht durch", () => {
+  const { guide } = answer("get_overview", {}, ["sleep", stored("sleep", { guide: "GEHEIM-hinweis" })]);
+  assertFalse(guide.includes("GEHEIM"));
+});
+
+Deno.test("Heute: in der Zeitzone des iPhones, und partial_day nur, wenn der Tag in der Antwort steht", () => {
+  const at = (as_of: string, now: string) => {
+    const area = { data: { ...example("sleep"), as_of } as AreaData, updated_at: as_of };
+    return JSON.parse(read("get_overview", {}, new Map([["sleep", area]]), Date.parse(now))).freshness_note;
+  };
+  const nothing = "Für heute ist noch nichts übertragen.";
+  assertFalse(at("2026-06-17T22:00:00+02:00", "2026-06-17T21:59:00Z").includes(nothing), "23:59 Uhr");
+  assertStringIncludes(at("2026-06-17T22:00:00+02:00", "2026-06-17T22:00:00Z"), nothing, "Mitternacht");
+  assertFalse(at("2026-06-17T20:00:00-05:00", "2026-06-18T04:59:00Z").includes(nothing));
+  assertStringIncludes(at("2026-06-17T20:00:00-05:00", "2026-06-18T05:00:00Z"), nothing);
+  assertStringIncludes(at("2026-06-17T23:00:00Z", "2026-06-18T00:00:00Z"), nothing);
+
+  const day = (date: string) => ({ date, score: 80 });
+  const sleep: [string, StoredArea] = [
+    "sleep",
+    stored("sleep", { days: [day("2026-06-16"), day("2026-06-17")] }),
+  ];
+  const whole = answer("get_sleep", { from: "2026-06-16", to: "2026-06-17" }, sleep);
+  assertEquals(whole.partial_day, "2026-06-17");
+  assertStringIncludes(whole.guide, "partial_day");
+  const before = answer("get_sleep", { from: "2026-06-16", to: "2026-06-16" }, sleep);
+  assertFalse("partial_day" in before || before.guide.includes("partial_day"));
+  assertFalse("partial_day" in answer("get_body_age", {}, ["body", stored("body")]));
+  assertEquals(answer("get_overview", {}, sleep).partial_day, "2026-06-17");
 });
 
 Deno.test("Zu lang: Die ältesten Tage fallen ganz weg, und die KI erfährt es", () => {

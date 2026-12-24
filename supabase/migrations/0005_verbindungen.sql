@@ -36,14 +36,37 @@ create table public.pairings (
   poll_hash text unique,
   redirect bytea,
   state text not null default 'open'
-    check (state in ('open', 'claimed', 'confirmed', 'approved', 'used', 'denied')),
+    check (state in ('open', 'claimed', 'confirmed', 'approved', 'denied')),
   reason text
+);
+
+-- Programme, die schon einmal verbunden waren, ohne Bezug zu einem Konto. Bleibt, wenn die Verbindung gelöscht ist.
+create table public.used_clients (
+  client_id uuid primary key,
+  changed_at timestamptz not null
 );
 
 alter table public.connections enable row level security;
 alter table public.pairings enable row level security;
-revoke all on public.connections, public.pairings from anon, authenticated;
-grant select, insert, update, delete on public.connections, public.pairings to service_role;
+alter table public.used_clients enable row level security;
+revoke all on public.connections, public.pairings, public.used_clients from anon, authenticated;
+grant select, insert, update, delete on public.connections, public.pairings, public.used_clients to service_role;
+
+-- Verbunden, getrennt oder mit dem Konto gelöscht. Räumt der Nachtlauf eine längst getrennte weg, zählt das nicht.
+create function intern.note_client() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' and old.revoked_at is not null then
+    return null;
+  end if;
+  insert into public.used_clients values (coalesce(new.client_id, old.client_id), now())
+  on conflict (client_id) do update set changed_at = excluded.changed_at;
+  return null;
+end
+$$;
+create trigger note_client after insert or delete or update of revoked_at on public.connections
+for each row execute function intern.note_client();
 
 -- Was Supabase Auth zu einem Vorgang weiß. Angaben der App oder der Seite dazu zählen nicht.
 create function public.oauth_request(p_authorization text) returns jsonb
@@ -189,7 +212,7 @@ begin
 end
 $$;
 
--- Die Adresse gibt es genau einmal.
+-- Bis zum Ablauf bekommt dasselbe Fenster die Adresse auch mehrmals: Eine Antwort kann verloren gehen.
 create function public.poll_pairing(p_poll_hash text) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -197,12 +220,11 @@ declare
   v_pairing public.pairings;
 begin
   select * into v_pairing from public.pairings where poll_hash = p_poll_hash for update;
-  if not found or v_pairing.state = 'used' or (v_pairing.state <> 'denied' and v_pairing.expires_at <= now()) then
+  if not found or (v_pairing.state <> 'denied' and v_pairing.expires_at <= now()) then
     update public.pairings set redirect = null where poll_hash = p_poll_hash;
     return '{"state": "expired"}';
   end if;
   if v_pairing.state = 'approved' then
-    update public.pairings set state = 'used', redirect = null where id = v_pairing.id;
     return jsonb_build_object('state', 'approved', 'user', v_pairing.user_id, 'id', v_pairing.id,
       'redirect', v_pairing.redirect);
   end if;
@@ -215,7 +237,9 @@ create function public.stop_sharing(p_user uuid, p_area text default null) retur
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  perform from public.accounts where user_id = p_user for key share;
+  -- Dieselbe Sperre wie save_area. Was vor diesem Zeitpunkt zu laden begann, wird nicht mehr gespeichert.
+  perform from public.accounts where user_id = p_user for update;
+  update public.accounts set sharing_stopped_at = clock_timestamp() where user_id = p_user;
   delete from public.areas where user_id = p_user and (p_area is null or area = p_area);
   if p_area is null then
     delete from public.pairings where user_id = p_user;
@@ -270,14 +294,17 @@ create function public.count_call(p_connection uuid) returns int
 language sql volatile security definer set search_path = ''
 as $$ select intern.count_call(p_connection, now()) $$;
 
--- Angemeldete Programme, die nie verbunden wurden. 90 Tage, weil ChatGPT seine Anmeldung weiterbenutzt.
+-- Angemeldete Programme, die nie verbunden waren (90 Tage) oder seit 180 Tagen nirgends mehr sind. So lange, weil
+-- ChatGPT seine Anmeldung weiterbenutzt.
 create function public.unused_clients() returns uuid[]
 language sql stable security definer set search_path = ''
 as $$
   select array(
     select c.id from auth.oauth_clients c
     where c.deleted_at is null and c.registration_type::text = 'dynamic' and c.created_at < now() - interval '90 days'
-      and not exists (select from public.connections where client_id = c.id)
+      and not exists (select from public.connections where client_id = c.id and revoked_at is null)
+      and not exists (select from public.used_clients
+        where client_id = c.id and changed_at > now() - interval '180 days')
       and not exists (select from public.pairings where client_id = c.id)
     order by c.created_at limit 20)
 $$;
@@ -347,6 +374,8 @@ begin
   end;
   begin
     delete from public.connections where revoked_at < p_now - interval '30 days';
+    delete from public.used_clients u
+    where not exists (select from auth.oauth_clients where id = u.client_id and deleted_at is null);
   exception when others then
     raise warning 'nachtlauf connections %', sqlstate;
   end;

@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/client";
 import { API, callFunction, noteSecrets, PUBLISHABLE, setSwitch, sql, test } from "./_hilfe.ts";
 import type { Json } from "./_ki.ts";
+import { seal } from "../../supabase/functions/_shared/crypto.ts";
 import { foreignKey, sign } from "./_token.ts";
 import { App, AREAS, callTool, CLAUDE, connectAi, example, mcp, page, reply, tools } from "./_verbinden.ts";
 
@@ -52,7 +53,9 @@ test("Alles freigegeben: jedes Werkzeug antwortet in seiner Form, keines ändert
     const { isError, json, text } = await callTool(token, name, args);
     assertFalse(isError, `${name}: ${text}`);
     assert(Object.keys(json.data).length > 0, name);
-    if (name !== "search_exercises") assertMatch(json.freshness_note, /Tage alt\. Sag das dazu\.$/);
+    if (name !== "search_exercises") {
+      assertMatch(json.freshness_note, /Tage alt\. Sag das dazu\. Für heute .+ übertragen\.$/);
+    }
   }
   const [connection] = await app.connections();
   assert(connection!.last_used !== null);
@@ -227,6 +230,23 @@ test("Ohne Verbindung oder ohne mcp_url bekommt keine KI ein Token", async () =>
   await noteSecrets(mine.body.access_token, mine.body.refresh_token);
 });
 
+test("Mit einem anderen DATA_KEY gespeichert: Meldung statt Werten", async () => {
+  const app = await App.signedIn();
+  await app.put("sleep", example("sleep"));
+  const { token } = await connectAi(app);
+  Deno.env.set("DATA_KEY", new Uint8Array(32).fill(7).toBase64());
+  const payload = await seal(app.session.userId, "sleep", JSON.stringify({ guide: "GEHEIM-schluessel" }));
+  await sql`update public.areas set payload = ${payload}::bytea where user_id = ${app.session.userId}`;
+  for (const [name, args] of [["get_sleep", WEEK], ["get_overview", {}]] as const) {
+    const answer = await callTool(token, name, args);
+    assertEquals([answer.status, answer.isError, answer.text], [
+      200,
+      true,
+      "Das hat gerade nicht geklappt. Bitte später nochmal.",
+    ]);
+  }
+});
+
 /** Meldet sich an wie Claude oder ChatGPT, mit dem Paket, das MCP selbst dafür anbietet. */
 class Provider implements OAuthClientProvider {
   opened?: URL;
@@ -280,4 +300,15 @@ test("Mit dem offiziellen Client: vom 401 über die Anmeldung bis zum Werkzeug",
   const result = await client.callTool({ name: "get_sleep", arguments: WEEK });
   assertStringIncludes(JSON.stringify(result.content), "freshness_note");
   await client.close();
+
+  // Ausdrücklich die neueste Fassung, ohne Rückfall auf eine ältere.
+  const newest = new Client({ name: "test", version: "1" }, {
+    versionNegotiation: { mode: { pin: "2026-07-28" } },
+  });
+  await newest.connect(new StreamableHTTPClientTransport(new URL(MCP), { authProvider: provider }));
+  assertEquals(newest.getNegotiatedProtocolVersion(), "2026-07-28");
+  assertEquals((await newest.listTools()).tools.map(({ name }) => name), ["get_overview", "get_sleep"]);
+  const sleep = await newest.callTool({ name: "get_sleep", arguments: WEEK });
+  assertStringIncludes(JSON.stringify(sleep.content), "freshness_note");
+  await newest.close();
 });

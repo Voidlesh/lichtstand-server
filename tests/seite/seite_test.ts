@@ -2,7 +2,7 @@
 import { assert, assertEquals, assertFalse, assertMatch } from "@std/assert";
 import { API, setSwitch, sql } from "../integration/_hilfe.ts";
 import { Ai, App, CLAUDE, page as direct } from "../integration/_verbinden.ts";
-import { openWindow, testPage } from "./_browser.ts";
+import { openWindow, testPage, Window } from "./_browser.ts";
 
 /** App mit Code und eine KI, die danach begonnen hat. */
 async function begun(redirect = CLAUDE) {
@@ -177,6 +177,58 @@ testPage("Pause: Meldung und noch einmal versuchen", async (window) => {
   await window.number();
 });
 
+testPage(
+  "Als Popup von ChatGPT geöffnet: Nach dem Rücksprung erreicht es das erste Fenster noch",
+  async (window) => {
+    const back = "https://chatgpt.com/connector/oauth/abc";
+    const { app, code, authorization } = await begun(back);
+    const { page } = window;
+    const context = page.context();
+    await context.route("https://chatgpt.com/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><title>ChatGPT</title>Ziel erreicht",
+      }));
+    await page.goto("https://chatgpt.com/");
+    const opened = page.waitForEvent("popup");
+    await page.evaluate(`window.received = null;
+    addEventListener("message", ({ data }) => window.received = data);
+    window.popup = open("http://127.0.0.1:3000/verbinden?authorization_id=${authorization}", "_blank", "popup")`);
+    const popup = new Window(await opened);
+    await popup.expectHeading("Code aus Lichtstand");
+    assertEquals(await page.evaluate("popup.closed"), false);
+    await popup.submit(code);
+    const { authorization_id } = (await app.confirm(await popup.number())).body;
+    await app.approve(await app.consent(authorization_id));
+    await popup.page.getByText("Ziel erreicht").waitFor();
+    assertEquals(await popup.page.evaluate("window.opener !== null"), true);
+    await popup.page.evaluate("window.opener?.postMessage('verbunden', 'https://chatgpt.com')");
+    await page.waitForFunction("window.received !== null", undefined, { timeout: 3_000 }).catch(() => {});
+    assertEquals(await page.evaluate("window.received"), "verbunden");
+  },
+  {},
+  "https://chatgpt.com/",
+);
+
+testPage("Antwort mit der Adresse geht verloren: Die nächste Abfrage bringt sie noch", async (window) => {
+  const { app, code, authorization } = await begun();
+  const { page } = window;
+  await window.open(authorization);
+  await window.submit(code);
+  const { authorization_id } = (await app.confirm(await window.number())).body;
+  let lost = 0;
+  await page.route(`${API}/functions/v1/connect/poll`, async (route) => {
+    const response = await route.fetch();
+    if (lost > 0 || !(await response.text()).includes("redirect_url")) return route.fulfill({ response });
+    lost++;
+    await route.abort("connectionreset");
+  });
+  const target = await app.consent(authorization_id);
+  await app.approve(target);
+  await page.getByText("Ziel erreicht").waitFor();
+  assertEquals([lost, page.url()], [1, target]);
+});
+
 testPage("Ohne Vorgang und Startseite", async (window) => {
   await window.open(null);
   await window.expectHeading("Starte in deiner KI");
@@ -206,7 +258,8 @@ testPage("Fremdes Ziel: Die Seite springt nicht, auch wenn der Server es nennt",
       }));
     await window.open(authorization);
     await window.submit(code);
-    await window.expectHeading("Diese KI geht hier nicht");
+    await window.expectHeading("Hier geht es nicht weiter");
+    if (target.startsWith("java")) await window.picture("22-unbekanntes-ziel");
     assertMatch(page.url(), /^http:\/\/127\.0\.0\.1:3000\/verbinden/);
   }
   assertEquals((await direct.claim(authorization, code)).status, 200, "Server hat davon nichts gemerkt");

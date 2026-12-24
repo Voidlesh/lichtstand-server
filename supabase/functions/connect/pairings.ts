@@ -44,11 +44,7 @@ export async function current(_req: Request, caller: AppCaller): Promise<Respons
   const { state, expires_at, client_name, redirect_uri, reason } = pairing;
   const isWaiting = state === "open" || state === "claimed" || state === "confirmed";
   return Response.json({
-    state: isWaiting && Date.parse(expires_at) <= Date.now()
-      ? "expired"
-      : state === "used"
-      ? "approved"
-      : state,
+    state: isWaiting && Date.parse(expires_at) <= Date.now() ? "expired" : state,
     ...redirect_uri !== null && describe(client_name, redirect_uri),
     ...reason !== null && { reason },
   });

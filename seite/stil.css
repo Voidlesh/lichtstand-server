@@ -214,6 +214,15 @@ button:focus-visible {
   margin-top: 12px;
 }
 
+.hint {
+  margin-top: 20px;
+  font-size: 15px;
+}
+
+.hint strong {
+  color: var(--text);
+}
+
 .warning {
   margin-top: 20px;
   padding-top: 18px;

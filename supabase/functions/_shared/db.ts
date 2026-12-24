@@ -34,7 +34,7 @@ type Database = {
           payload: string;
           updated_at: string;
         };
-        Insert: Database["public"]["Tables"]["areas"]["Row"];
+        Insert: never;
         Update: never;
         Relationships: [];
       };
@@ -59,7 +59,7 @@ type Database = {
         Row: {
           user_id: string;
           id: string;
-          state: "open" | "claimed" | "confirmed" | "approved" | "used" | "denied";
+          state: "open" | "claimed" | "confirmed" | "approved" | "denied";
           expires_at: string;
           client_name: string | null;
           redirect_uri: string | null;
@@ -67,6 +67,12 @@ type Database = {
         };
         Insert: never;
         Update: { state: "denied"; reason: "denied" };
+        Relationships: [];
+      };
+      deleted_profiles: {
+        Row: { profile: string; tried_at: string | null };
+        Insert: { profile: string };
+        Update: never;
         Relationships: [];
       };
     };
@@ -108,6 +114,19 @@ type Database = {
           | { state: "approved"; user: string; id: string; redirect: string }
           | { state: string; reason?: string | null };
       };
+      start_upload: { Args: Record<never, never>; Returns: string };
+      save_area: {
+        Args: {
+          p_user: string;
+          p_area: string;
+          p_started: string;
+          p_schema: number;
+          p_as_of: string;
+          p_payload: string;
+        };
+        Returns: boolean;
+      };
+      profiles_to_delete: { Args: Record<never, never>; Returns: string[] };
       stop_sharing: { Args: { p_user: string; p_area?: string }; Returns: undefined };
       connection_state: {
         Args: { p_user: string; p_client: string; p_issued: string };

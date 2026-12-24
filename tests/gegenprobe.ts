@@ -70,6 +70,7 @@ const CLAIM = "public.claim_pairing(text, text, boolean, integer, text)";
 const CONFIRM = "public.confirm_pairing(uuid, integer)";
 const STATE = "public.connection_state(uuid, uuid, timestamptz)";
 const AUDIENCE = "intern.set_audience(jsonb)";
+const SAVE = "public.save_area(uuid, text, timestamptz, integer, timestamptz, bytea)";
 const STOP = "public.stop_sharing(uuid, text)";
 const COUNT = "intern.count_call(uuid, timestamptz)";
 
@@ -569,10 +570,13 @@ const probes: Probe[] = [
     ...editFile("connect/rights.ts", "!areas.every(isArea) || ", ""),
   },
   {
-    guard: "Die Adresse gibt es genau einmal",
+    guard: "Eine verlorene Antwort der Seite kommt noch einmal",
     file: "verbinden",
     test: "Der gedachte Weg",
-    ...edit("public.poll_pairing(text)", ["set state = 'used', redirect = null", "set state = 'approved'"]),
+    ...edit("public.poll_pairing(text)", [
+      "  if v_pairing.state = 'approved' then",
+      "  if v_pairing.state = 'approved' then update public.pairings set expires_at = now() where id = v_pairing.id;",
+    ]),
   },
   {
     guard: "Fremde Browser-Seiten werden abgewiesen",
@@ -718,15 +722,95 @@ const probes: Probe[] = [
     file: "verbinden",
     test: "Aufräumen",
     ...edit("public.unused_clients()", [
-      "and not exists (select from public.connections where client_id = c.id)",
+      "and not exists (select from public.connections where client_id = c.id and revoked_at is null)",
       "",
     ]),
   },
   {
-    guard: "Das Profil bei Anthropic wird mit dem Konto gelöscht",
+    guard: "Jedes gelöschte Konto merkt sein Profil zum Löschen vor",
     file: "profil",
-    test: "Konto gelöscht",
-    ...editFile("account/account.ts", "if (profile) inBackground", 'if (profile === "") inBackground'),
+    test: "Konto gelöscht, egal wie",
+    ...statements(
+      "alter table public.accounts disable trigger note_profile",
+      "alter table public.accounts enable trigger note_profile",
+    ),
+  },
+  {
+    guard: "Ein gescheitertes Löschen bleibt vorgemerkt",
+    file: "profil",
+    test: "Konto gelöscht, egal wie",
+    ...editFile("_shared/profile.ts", '          log("profile_not_deleted");\n          continue;', ""),
+  },
+  {
+    guard: "Hochladen von vor dem Löschen wird abgelehnt",
+    file: "sync",
+    test: "Langsames Hochladen",
+    ...edit(SAVE, ["or v_stopped >= p_started", ""]),
+  },
+  {
+    guard: "Lange benutzte Programme bleiben 180 Tage",
+    file: "verbinden",
+    test: "Aufräumen",
+    ...edit("public.unused_clients()", ["interval '180 days'", "interval '0 days'"]),
+  },
+  {
+    guard: "Hinweise der App erreichen die KI nicht",
+    file: "unit/lesen",
+    test: "Hinweise schreibt der Server",
+    ...editFile(
+      "mcp/filter.ts",
+      "          GUIDE,\n",
+      "          GUIDE,\n          stored[0]!.data.guide,\n",
+      {
+        restart: false,
+      },
+    ),
+  },
+  {
+    guard: "partial_day nur, wenn der Tag in der Antwort steht",
+    file: "unit/lesen",
+    test: "Heute: ",
+    ...editFile(
+      "mcp/filter.ts",
+      "kept.some(({ date }) => date === data.today) ? data.today : undefined",
+      "data.today",
+      {
+        restart: false,
+      },
+    ),
+  },
+  {
+    guard: "Ein alter Abgleich gilt nicht als heute",
+    file: "unit/lesen",
+    test: "Heute: ",
+    ...editFile("mcp/filter.ts", '(sign === "-" ? -offset : offset)', "0", { restart: false }),
+  },
+  {
+    guard: "Bestätigen gilt auch gleichzeitig nur einmal",
+    file: "verbinden",
+    test: "Gleichzeitig bestätigen",
+    ...edit(CONFIRM, [
+      "where user_id = p_user for update;",
+      "where user_id = p_user; perform pg_sleep(0.05);",
+    ]),
+  },
+  {
+    guard: "Ein überzähliges Profil wird vorgemerkt",
+    file: "profil",
+    test: "Konto während des Anlegens",
+    ...editFile("_shared/profile.ts", "if (kept.length === 0)", "if (kept.length < 0)"),
+  },
+  {
+    guard: "Hochladen und Löschen sperren dieselbe Kontozeile",
+    file: "sync",
+    test: "Hochladen und Löschen gleichzeitig",
+    ...edit(SAVE, ["where user_id = p_user for update;", "where user_id = p_user; perform pg_sleep(0.05);"]),
+  },
+  {
+    guard: "Das Anmeldefenster bleibt mit ChatGPT verbunden",
+    file: "seite/seite",
+    test: "Als Popup",
+    ...editFile("../../seite/vercel.json", '"unsafe-none"', '"same-origin"', { restart: false }),
   },
   {
     guard: "Steuerzeichen in fremden Texten fallen weg",

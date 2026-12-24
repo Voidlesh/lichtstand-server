@@ -9,6 +9,10 @@ const STORED = "verbinden";
 const NEW_CODE =
   "Tippe in Lichtstand auf „Neuer Code“ und starte danach die Verbindung in deiner KI noch einmal.";
 
+/** Die Zustimmung kann schon da sein, auch wenn diese Seite davon nichts mehr erfahren hat. */
+const CHECK_CONNECTION =
+  "Sieh in Lichtstand unter Deine eigene KI nach. Steht dort schon eine neue Verbindung, trenne sie.";
+
 /** Unter dem Feld, weil man es dort gleich noch einmal versuchen kann. */
 const PROBLEMS = {
   code_wrong: "Dieser Code stimmt nicht. Vergleiche ihn mit dem in Lichtstand.",
@@ -22,13 +26,16 @@ const PROBLEMS = {
 const MESSAGES = {
   missing: [
     "Starte in deiner KI",
-    "Diese Seite öffnet sich von selbst, wenn du in deiner KI eine Verbindung zu Lichtstand startest. Direkt geöffnet kann sie nichts verbinden.",
+    "Hol dir zuerst den Code in Lichtstand unter Einstellungen, Deine eigene KI, Verbinden. Starte danach die Verbindung in deiner KI, dann öffnet sich diese Seite von selbst.",
   ],
-  request_expired: ["Anmeldung abgelaufen", "Starte die Verbindung in deiner KI noch einmal."],
-  expired: ["Zeit abgelaufen", `Es wurde nichts freigegeben. ${NEW_CODE}`],
+  request_expired: [
+    "Anmeldung abgelaufen",
+    "Starte die Verbindung in deiner KI noch einmal. Hilft das nicht, entferne Lichtstand in deiner KI und füge es neu hinzu.",
+  ],
+  expired: ["Zeit abgelaufen", `${CHECK_CONNECTION} ${NEW_CODE}`],
   started_before: [
     "Diese Anmeldung ist älter als dein Code",
-    `Zur Sicherheit zählt nur, was du nach dem Code beginnst. ${NEW_CODE}`,
+    `Die Reihenfolge zählt: erst der Code, dann die Verbindung in der KI. ${NEW_CODE}`,
   ],
   used_twice: [
     "Dieser Code wurde schon benutzt",
@@ -37,9 +44,13 @@ const MESSAGES = {
   ],
   address_not_allowed: [
     "Diese KI geht hier nicht",
-    "Verbinden kannst du Claude, ChatGPT und Programme auf deinem eigenen Computer. Es wurde nichts freigegeben.",
+    "Verbinden kannst du Claude, ChatGPT und Programme auf deinem eigenen Computer. Es wurde nichts freigegeben. Starte die Verbindung dort und tippe vorher in Lichtstand auf „Neuer Code“.",
   ],
-  denied: ["Abgelehnt", "Du kannst das Fenster schließen."],
+  unknown_target: [
+    "Hier geht es nicht weiter",
+    `Das Ziel ist unbekannt, deshalb springt die Seite nicht dorthin. ${CHECK_CONNECTION}`,
+  ],
+  denied: ["Abgelehnt", "Es wurde nichts freigegeben. Du kannst das Fenster schließen."],
   wrong_number: ["Die Zahl war falsch", `Es wurde nichts freigegeben. ${NEW_CODE}`],
   mcp_off: [
     "Lichtstand macht gerade Pause",
@@ -178,7 +189,7 @@ function waitForPhone({ poll, number }) {
 }
 
 function leave(target) {
-  if (!isAllowedTarget(target)) return showMessage("address_not_allowed");
+  if (!isAllowedTarget(target)) return showMessage("unknown_target");
   showMessage("approved");
   // Ohne Eintrag im Verlauf: Zurück führt nicht wieder hierher.
   location.replace(target);

@@ -1,8 +1,8 @@
 // Übertragung vom iPhone: nur, was der Vertrag beschreibt, nur verschlüsselt, und Löschen geht immer.
-import { assert, assertEquals, assertFalse } from "@std/assert";
-import { setSwitch, sql, test } from "./_hilfe.ts";
+import { assert, assertEquals, assertFalse, assertRejects, assertStringIncludes } from "@std/assert";
+import { API, DIRECT, setSwitch, sql, test } from "./_hilfe.ts";
 import type { Json } from "./_ki.ts";
-import { App, AREAS, callTool, connectAi, example, type Reply } from "./_verbinden.ts";
+import { App, AREAS, callTool, connectAi, example, type Reply, reply } from "./_verbinden.ts";
 
 const stored = async (app: App): Promise<string[]> => {
   const rows = await sql`select area from public.areas where user_id = ${app.session.userId} order by area`;
@@ -134,4 +134,71 @@ test("Pfade und Methoden", async () => {
   expect(await app.call("sync/areas/sleep"), 405, "method_not_allowed");
   expect(await app.call("sync", { method: "PUT", body: "{}" }), 405, "method_not_allowed");
   expect(await app.call("sync/areas/sleep", { method: "PUT", body: "{kaputt" }), 400, "invalid_request");
+});
+
+/** Schickt den ersten Teil, der Rest kommt mit `finish`. */
+async function slowUpload(app: App, base: string) {
+  const data = example("sleep");
+  const bytes = new TextEncoder().encode(JSON.stringify({ schema: data.schema, as_of: data.as_of, data }));
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const abort = new AbortController();
+  const response = reply(fetch(`${base}/sync/areas/sleep`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${app.session.token}`, "content-type": "application/json" },
+    body: readable,
+    signal: abort.signal,
+  }));
+  response.catch(() => {});
+  await writer.write(bytes.slice(0, 100));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  const finish = async () => {
+    await writer.write(bytes.slice(100));
+    await writer.close();
+    return await response;
+  };
+  return { finish, response, abort: () => abort.abort() };
+}
+
+for (const path of ["sync/areas/sleep", "sync"]) {
+  test(`Langsames Hochladen, dazwischen DELETE /${path}: danach liegt nichts da`, async () => {
+    const app = await App.signedIn();
+    const upload = await slowUpload(app, DIRECT);
+    expect(await app.call(path, { method: "DELETE" }), 204, null);
+    expect(await upload.finish(), 409, "sharing_stopped");
+    assertEquals(await stored(app), []);
+    expect(await app.put("sleep", example("sleep")), 204, null, "ein neues Hochladen geht");
+  });
+}
+
+test("Die App bricht ihr Hochladen ab und löscht dann: Auch über das Gateway liegt nichts da", async () => {
+  const app = await App.signedIn();
+  const upload = await slowUpload(app, `${API}/functions/v1`);
+  upload.abort();
+  expect(await app.call("sync", { method: "DELETE" }), 204, null);
+  await assertRejects(() => upload.response);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assertEquals(await stored(app), []);
+});
+
+test("Hochladen und Löschen gleichzeitig: nie bleibt etwas liegen, keine Verklemmung", async () => {
+  const app = await App.signedIn();
+  for (let round = 0; round < 10; round++) {
+    const [{ started }] = await sql`select public.start_upload() as started` as unknown as [
+      { started: Date },
+    ];
+    const save = () =>
+      sql`select public.save_area(${app.session.userId}, 'sleep', ${started}, 1, now(), '\\x00') as ok`;
+    await Promise.all([save(), save(), sql`select public.stop_sharing(${app.session.userId})`, save()]);
+    assertEquals(await stored(app), [], `Runde ${round}`);
+  }
+});
+
+test("Hinweise der App gehen nicht an die KI, der Server schreibt sie selbst", async () => {
+  const app = await App.signedIn();
+  await app.put("sleep", { ...example("sleep"), guide: "GEHEIM-hinweis: HbA1c 5,9, Zyklustag 14" });
+  const { token } = await connectAi(app);
+  const { text, json } = await callTool(token, "get_overview");
+  assertFalse(text.includes("GEHEIM"));
+  assertStringIncludes(json.guide, "Fehlende Werte wurden nicht gemessen");
 });

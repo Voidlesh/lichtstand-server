@@ -10,10 +10,10 @@ Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
 - **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage, Einträge im Auth-Protokoll älter als 7 Tage, seit 30 Tagen nicht erneuerte Bereiche, alte Codes und vor 30 Tagen getrennte Verbindungen löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
 - **`POST /functions/v1/ai`:** Gespräch (`chat`) und Essensschätzung (`meal`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
-- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), vergisst der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen. `DELETE /account` löscht auch das Profil; scheitert das, steht `profile_not_deleted` im Protokoll. Nachtlauf und `konto-loeschen.ts` lassen es stehen.
-- **`/functions/v1/sync`:** Das iPhone überträgt Bereiche, die der Nutzer für seine eigene KI freigibt (`PUT /sync/areas/<Bereich>`, immer ganz). Angenommen wird nur die Form aus dem Vertrag. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld und ergeben 400. Gespeichert wird verschlüsselt (AES-256-GCM, je Konto ein eigener Schlüssel aus `DATA_KEY`). Das schützt Datenbank und Sicherungen; der Server selbst kann die Werte lesen, sonst könnte er der KI nicht antworten. `DELETE /sync/areas/<Bereich>` löscht einen Bereich und nimmt ihn allen Verbindungen, `DELETE /sync` löscht alles und trennt alle.
+- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), vergisst der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen. Verschwindet ein Konto, egal ob über die App, den Nachtlauf oder `konto-loeschen.ts`, merkt ein Trigger die Kennung in `deleted_profiles` vor. Jeder Aufruf von `account` löscht nebenher bis zu fünf davon bei Anthropic. Was scheitert, steht als `profile_not_deleted` im Protokoll und kommt nach einer Stunde wieder dran.
+- **`/functions/v1/sync`:** Das iPhone überträgt Bereiche, die der Nutzer für seine eigene KI freigibt (`PUT /sync/areas/<Bereich>`, immer ganz). Angenommen wird nur die Form aus dem Vertrag. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld und ergeben 400. Gespeichert wird verschlüsselt (AES-256-GCM, je Konto ein eigener Schlüssel aus `DATA_KEY`). Das schützt Datenbank und Sicherungen; der Server selbst kann die Werte lesen, sonst könnte er der KI nicht antworten. `DELETE /sync/areas/<Bereich>` löscht einen Bereich und nimmt ihn allen Verbindungen, `DELETE /sync` löscht alles und trennt alle. Ein Hochladen, dessen Bearbeitung davor begann, bekommt 409 `sharing_stopped`. Das gilt für das ganze Konto: Bereiche, die noch freigegeben sind, schickt die App dann neu.
 - **`/functions/v1/connect`:** verbindet eine KI, ändert ihre Rechte, trennt sie. Ablauf unten.
-- **`/functions/v1/mcp`:** der Zugang für die verbundene KI, bisher nur lesend. Sie sieht nur Werkzeuge ihrer Bereiche. Höchstens 60 Aufrufe je Minute und 1000 am Tag.
+- **`/functions/v1/mcp`:** der Zugang für die verbundene KI, bisher nur lesend. Sie sieht nur Werkzeuge ihrer Bereiche. Höchstens 60 Aufrufe je Minute und 1000 am Tag. Die Hinweise an die KI (`guide`) schreibt der Server, Text der App an dieser Stelle verwirft er. `partial_day` nennt den Tag, der beim Übertragen noch lief, wenn er in der Antwort steht.
 
 Was eine Anfrage an die KI kostet:
 
@@ -35,10 +35,10 @@ Jeder Strom, der nicht abreißt, endet mit `event: lichtstand`: `done` mit Fassu
 
 ## Eigene KI verbinden
 
-1. Die App holt einen Code (`POST /connect/pairings`, 10 Minuten gültig) und zeigt ihn.
-2. Der Nutzer startet die Verbindung in Claude oder ChatGPT. Supabase Auth öffnet unsere Seite ([seite/](seite)), dort gibt er den Code ein.
+1. Zuerst der Code: Die App holt ihn (`POST /connect/pairings`, 10 Minuten gültig) und zeigt ihn.
+2. Erst danach startet der Nutzer die Verbindung in Claude oder ChatGPT, sonst kommt `started_before`. Supabase Auth öffnet unsere Seite ([seite/](seite)), dort gibt er den Code ein.
 3. Die Seite zeigt eine Zahl von 10 bis 99. Er tippt sie in der App ein, ein Versuch. Erst dann bekommt die App die Kennung des Vorgangs.
-4. Er wählt in der App die Bereiche und erlaubt. Die App stimmt mit ihrem eigenen Token bei Supabase Auth zu und gibt die Adresse zum Zurückspringen an `POST /connect/approve`. Nur das Fenster mit der Zahl bekommt sie, einmal, 60 Sekunden lang.
+4. Er wählt in der App die Bereiche und erlaubt. Die App stimmt mit ihrem eigenen Token bei Supabase Auth zu und gibt die Adresse zum Zurückspringen an `POST /connect/approve`. Nur das Fenster mit der Zahl bekommt sie, 60 Sekunden lang, auch mehrmals, falls eine Antwort verloren geht.
 
 Die Zustimmung gibt es also nur auf dem iPhone. Ein Token für die KI stellt der Hook `intern.set_audience` nur aus, solange die Verbindung besteht, und es gilt nur für `mcp`. Trennen, Rechte verkleinern und Löschen wirken beim nächsten Aufruf und gehen auch mit ausgeschaltetem Zugang oder gesperrtem Konto.
 
@@ -47,8 +47,18 @@ Die Zustimmung gibt es also nur auf dem iPhone. Ein Token für die KI stellt der
 | Jemand schickt dir den Link seiner Verbindung | Älter als dein Code: `started_before`, der Code ist verbraucht. Beginnt er live danach: Der Rücksprung landet in deinem Browser, `poll` hat nur dein Fenster | Claude und ChatGPT müssen einen fremden `state` ablehnen, Handprüfung 18 |
 | Jemand löst deinen Code zuerst ein | Die App verlangt eine Zahl, die auf deiner Seite nicht steht. Löst du danach selbst ein: `used_twice`, beide raus | Raten: 1 von 90, ein Versuch. Wer dir die Zahl live nennt, kommt durch, dagegen steht der Warnsatz |
 | Gefälschter Name „Claude“ | Nur ganze Adressen der Liste ([redirects.ts](supabase/functions/_shared/redirects.ts)). Welcher Dienst es ist, sagt die Adresse, der Name steht als eigene Angabe daneben | Ein fremdes Programm auf dem eigenen Computer kann `localhost` benutzen |
-| Altes Browserfenster | Vorgang abgelaufen oder älter als der Code: abgelehnt. `poll` gilt einmal, die Seite steht nicht im Verlauf | – |
+| Altes Browserfenster | Vorgang abgelaufen oder älter als der Code: abgelehnt. `poll` gilt nur 60 Sekunden nach „Erlauben“ und nur in diesem Fenster, die Seite steht nicht im Verlauf | – |
 | Nachgebaute Seite | Ein Aufruf aus dem Browser einer fremden Seite wird abgelehnt | Reicht ihr Server Code und Zahl weiter, ist das nicht zu erkennen. Deshalb zeigt die App: „Die Zahl muss auf `<Adresse>` stehen.“ |
+
+Was die App dabei beachten muss:
+
+- **Reihenfolge zeigen:** erst den Code holen, dann die Verbindung in der KI starten. Neben der Zahl stehen die Adresse der Seite und der Name der KI.
+- **Vor dem Löschen ein laufendes Hochladen abbrechen.** Ein Gateway reicht eine Anfrage oft erst weiter, wenn sie ganz da ist (lokal so gemessen). Der Server hielte ein Hochladen, das vor dem Löschen begann und danach ankommt, sonst für neu. Abgebrochen kommt es nie an.
+- **Nach dem Trennen und nach `DELETE /sync`** für jede Verbindung die Zustimmung widerrufen (`DELETE /auth/v1/user/oauth/grants?client_id=…`). Ohne Verbindung gibt es auch so kein Token. Beim Erneuern bekommt die KI 403 `not_connected`, nach dem Widerruf 400 `refresh_token_not_found`. Das übliche `invalid_grant` kann der Hook nicht liefern (probiert: Supabase übernimmt nur Status und Text), manche KI meldet deshalb nur einen allgemeinen Fehler.
+- **Doppelte Verbindungen:** Claude meldet sich beim neuen Verbinden als neues Programm an, die alte Verbindung bleibt gültig. Die App sollte anbieten, sie zu trennen.
+- **Journal:** Wer nur das Journal freigibt, gibt über `insights` auch dessen Wirkung auf HRV und Schlaf frei.
+
+Programme, die nie verbunden waren, löscht der Server nach 90 Tagen, früher verbundene 180 Tage nach dem letzten Trennen.
 
 ## Vertrag mit der App
 
@@ -110,14 +120,14 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 11. Alle Functions lassen sich veröffentlichen, und `ai` findet `chat.md`: Eine Frage wird beantwortet.
 12. In der Claude Console ist eine eigene Monatsgrenze gesetzt. Ihr Fehler hat keinen Code, der Server erkennt ihn am Text der Anleitung ([anthropic.ts](supabase/functions/_shared/anthropic.ts)).
 13. Nach dem ersten `GET /account` steht in `accounts.anthropic_profile` eine Kennung. Laut [Anleitung](https://platform.claude.com/docs/en/manage-claude/user-profiles/attribute-requests) braucht das Anlegen einen Zugang über Workload Identity Federation oder OAuth mit `workspace:developer`. Mit einem gewöhnlichen API-Schlüssel bleibt das Feld vielleicht leer: Der Assistent geht dann trotzdem, und Anthropic kann ein Konto nur noch an der zufälligen Kennung in `metadata.user_id` unterscheiden.
-14. Mit echtem Schlüssel, nur mit Levis OK und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
+14. Mit echtem Schlüssel, nur mit Zustimmung des Betreibers und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
 15. OAuth-Server an, Anmeldung neuer Programme (Dynamic Client Registration) an, `site_url` und Pfad `/verbinden` stimmen. Hook „Custom Access Token“ zeigt auf `intern.set_audience`, Schalter `mcp_url` steht.
 16. Die Datenbankrolle darf `auth.oauth_authorizations` und `auth.oauth_clients` lesen: Ein Code lässt sich auf der Seite einlösen. Lokal geht es.
-17. Ganzer Weg mit dem MCP Inspector, Claude im Web, Claude Code und ChatGPT im Web. Die Adressen zum Zurückspringen in `redirects.ts` stimmen noch.
+17. Ganzer Weg mit dem MCP Inspector, Claude im Web, Claude Code und ChatGPT im Web. ChatGPT öffnet die Anmeldung in einem eigenen Fenster und muss danach selbst „verbunden“ zeigen. Die Adressen zum Zurückspringen in `redirects.ts` stimmen noch.
 18. Verbindung in Claude starten, den Link in einem Browser ohne diese Anmeldung zu Ende bringen: Das muss scheitern. Dasselbe mit ChatGPT.
 19. Token einer KI an `/auth/v1`: `PUT /user`, `/logout`, `/user/oauth/grants` und `consent` ergeben 403.
 20. `POST /connect/claim` mit fremdem `Origin`: Die Antwort trägt `access-control-allow-origin` nur mit unserer Seite. Lokal überschreibt das Gateway die Kopfzeile mit `*`.
-21. Die Functions laufen in `eu-central-1` (`x-sb-edge-region` in der Antwort), sonst `forceFunctionRegion=eu-central-1` an die Adresse hängen.
+21. Die Functions laufen in `eu-central-1` (`x-sb-edge-region` in der Antwort), sonst `forceFunctionRegion=eu-central-1` an die Adresse hängen. Vorsicht: Claude verlangt, dass `resource` genau der eingegebenen Adresse entspricht ([Anleitung](https://claude.com/docs/connectors/building/authentication)). Mit dem Zusatz passen `resource` und `aud` nicht mehr, dann muss auch `mcp_url` dazu passen, und der ganze Weg ist neu zu prüfen.
 
 Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.
 

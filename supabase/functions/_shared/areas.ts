@@ -13,11 +13,13 @@ export interface AreaContract {
   areas: Record<string, Schema>;
 }
 
-/** Der Inhalt eines Bereichs, geprüft beim Hereinkommen. Die Teile stehen in `vertrag/<Nummer>/bereiche.json`. */
+/**
+ * Der Inhalt eines Bereichs, geprüft beim Hereinkommen. Die Teile stehen in `vertrag/<Nummer>/bereiche.json`. `guide`
+ * fehlt hier: Hinweise für die KI schreibt der Server.
+ */
 export type AreaData = {
   as_of: string;
   today: string;
-  guide: string;
   overview: unknown;
 } & Record<string, unknown>;
 
@@ -50,17 +52,25 @@ export function isAreaData(value: unknown, schema: Schema): value is AreaData {
     (value as { is_demo?: boolean }).is_demo === false;
 }
 
-export async function saveArea(admin: Admin, user_id: string, area: string, data: AreaData): Promise<void> {
-  unwrap(
-    await admin.from("areas").upsert({
-      user_id,
-      area,
-      schema: data.schema as number,
-      as_of: data.as_of,
-      payload: await seal(user_id, area, JSON.stringify(data)),
-      updated_at: new Date().toISOString(),
+/** `started`: Beginn des Hochladens nach der Uhr der Datenbank. Endete seitdem eine Freigabe, wird nichts gespeichert. */
+export async function saveArea(
+  admin: Admin,
+  userId: string,
+  area: string,
+  { guide: _, ...data }: AreaData,
+  started: string,
+): Promise<void> {
+  const saved = unwrap(
+    await admin.rpc("save_area", {
+      p_user: userId,
+      p_area: area,
+      p_started: started,
+      p_schema: data.schema as number,
+      p_as_of: data.as_of as string,
+      p_payload: await seal(userId, area, JSON.stringify(data)),
     }),
   );
+  if (!saved) throw new ApiError("sharing_stopped");
 }
 
 export async function loadAreas(
