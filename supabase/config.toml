@@ -1,0 +1,68 @@
+# Lokaler Stapel und Vorlage für das echte Projekt. Abweichungen nur für Tests setzt scripts/lokal.sh.
+project_id = "lichtstand-server"
+
+[api]
+enabled = true
+port = 54321
+# Nur public. intern und graphql_public bleiben zu.
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = false
+
+[studio]
+enabled = false
+
+[local_smtp]
+enabled = false
+
+[storage]
+enabled = false
+
+[analytics]
+enabled = false
+
+[auth]
+enabled = true
+# Bis es die Freigabeseite gibt (S3), leitet nichts hierher um.
+site_url = "http://127.0.0.1:3000"
+additional_redirect_urls = []
+jwt_expiry = 3600
+# Erzeugt scripts/lokal.sh, steht in .gitignore.
+signing_keys_path = "./signing_keys.json"
+enable_signup = true
+enable_anonymous_sign_ins = true
+enable_manual_linking = false
+
+[auth.rate_limit]
+anonymous_users = 30
+
+[auth.email]
+enabled = false
+
+[auth.sms]
+enabled = false
+
+[auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/intern/check_invite"
+
+[edge_runtime]
+enabled = true
+# Sonst bricht der lokale Worker Arbeit in waitUntil ab.
+policy = "per_worker"
+deno_version = 2
+
+# Jede Function prüft das Token selbst (_shared/auth.ts).
+[functions.account]
+verify_jwt = false

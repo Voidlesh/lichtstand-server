@@ -1,0 +1,18 @@
+{
+  "imports": {
+    "@supabase/server/core": "npm:@supabase/server@1.10.0/core",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.121.0",
+    "@std/assert": "jsr:@std/assert@1.0.19",
+    "jose": "npm:jose@6.3.1",
+    "postgres": "npm:postgres@4.3.0"
+  },
+  "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true },
+  "fmt": { "lineWidth": 110, "exclude": ["*.md", "supabase/config.toml"] },
+  "lock": { "frozen": true },
+  "tasks": {
+    "pruefen": "deno fmt --check && deno lint && deno check supabase/functions/account scripts tests/gegenprobe.ts tests/unit tests/integration && scripts/pruefe.sh",
+    "unit": "deno test --allow-env --allow-read tests/unit",
+    "integration": "deno check supabase/functions/buchung && deno test --allow-env --allow-net --allow-read --allow-write=.geheim.lokal --allow-run=deno --env-file=.env.lokal tests/integration",
+    "gegenprobe": "deno run --allow-env --allow-net --allow-read --allow-write=supabase/functions/_shared --allow-run=deno,docker --env-file=.env.lokal tests/gegenprobe.ts"
+  }
+}

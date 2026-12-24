@@ -1,0 +1,33 @@
+// GET /account zeigt Umfang und Verbrauch, DELETE /account löscht das Konto.
+import { requireApp } from "../_shared/auth.ts";
+import type { Admin } from "../_shared/db.ts";
+import { ApiError } from "../_shared/http.ts";
+
+export async function account(req: Request): Promise<Response> {
+  if (!/^\/account\/?$/.test(new URL(req.url).pathname)) throw new ApiError("not_found");
+  if (req.method !== "GET" && req.method !== "DELETE") throw new ApiError("method_not_allowed");
+
+  const { userId, account, admin } = await requireApp(req);
+  if (req.method === "DELETE") {
+    await deleteAccount(admin, userId);
+    return new Response(null, { status: 204 });
+  }
+  if (account.blocked) throw new ApiError("blocked");
+  await touch(admin, userId);
+  const { features, models, quota, photos_left } = account;
+  return Response.json({ features, models, quota, photos_left });
+}
+
+/** Alles Weitere hängt mit `on delete cascade` an auth.users, Kostenzeilen verlieren nur den Bezug. */
+async function deleteAccount(admin: Admin, userId: string): Promise<void> {
+  const { error } = await admin.auth.admin.deleteUser(userId);
+  if (error && error.status !== 404) throw new ApiError("internal");
+}
+
+/** Höchstens ein Schreiben am Tag. Der Nachtlauf löscht Konten nach 180 Tagen ohne Kontakt. */
+async function touch(admin: Admin, userId: string): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const { error } = await admin.from("accounts").update({ last_seen: today })
+    .eq("user_id", userId).lt("last_seen", today);
+  if (error) throw new ApiError("internal");
+}

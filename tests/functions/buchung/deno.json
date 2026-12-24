@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "@supabase/server/core": "npm:@supabase/server@1.10.0/core",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.121.0"
+  }
+}
