@@ -1058,7 +1058,7 @@ const probes: Probe[] = [
     guard: "Steuerzeichen in Aufträgen",
     file: "aendern",
     test: "Abgelehnt wird alles",
-    ...editFile("mcp/changes.ts", "  requirePossible(args);\n", ""),
+    ...editFile("mcp/changes.ts", "  requirePossible(action, args, newestContract());\n", ""),
   },
   {
     guard: "Unbekannte Felder in Aufträgen",
@@ -1222,13 +1222,13 @@ const probes: Probe[] = [
     guard: "Kein Eintrag in der Zukunft",
     file: "unit/aendern",
     test: "Tage: echt",
-    ...editFile("mcp/possible.ts", "2 * DAY ?", "Infinity ?", { restart: false }),
+    ...editFile("mcp/possible.ts", "if (ahead > 2)", "if (false)", { restart: false }),
   },
   {
     guard: "Ein Plan beginnt am Montag",
     file: "unit/aendern",
     test: "Tage: echt",
-    ...editFile("mcp/possible.ts", "day.getUTCDay() === 1", "true", { restart: false }),
+    ...editFile("mcp/possible.ts", "day.getUTCDay() !== 1", "false", { restart: false }),
   },
   {
     guard: "Unbekannte Übungen",
@@ -1261,6 +1261,122 @@ const probes: Probe[] = [
     ...editFile("mcp/mismatch.ts", "`unbekanntes Feld, ", "`unbekanntes Feld ${name}, ", {
       restart: false,
     }),
+  },
+  {
+    guard: "Einträge höchstens so alt wie im Vertrag",
+    file: "unit/aendern",
+    test: "Grenzen: Tage",
+    ...editFile("mcp/possible.ts", "ahead < -limits.oldest_days - 1", "false", { restart: false }),
+  },
+  {
+    guard: "Ein Tag Spielraum beim ältesten Eintrag",
+    file: "unit/aendern",
+    test: "Grenzen: Tage",
+    ...editFile("mcp/possible.ts", "-limits.oldest_days - 1", "-limits.oldest_days", { restart: false }),
+  },
+  {
+    guard: "Planbeginn höchstens so weit voraus wie im Vertrag",
+    file: "unit/aendern",
+    test: "Grenzen: Tage",
+    ...editFile("mcp/possible.ts", "ahead > most + 1 ?", "false ?", { restart: false }),
+  },
+  {
+    guard: "Ein Tag Spielraum beim Planbeginn",
+    file: "unit/aendern",
+    test: "Grenzen: Tage",
+    ...editFile("mcp/possible.ts", "ahead > most + 1 ?", "ahead > most ?", { restart: false }),
+  },
+  {
+    guard: "Kein Planbeginn in einer vergangenen Woche",
+    file: "unit/aendern",
+    test: "Grenzen: Ein Plan beginnt",
+    ...editFile("mcp/possible.ts", "if (ahead < -7)", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Spielraum für das iPhone, bei dem noch Sonntag ist",
+    file: "unit/aendern",
+    test: "Grenzen: Ein Plan beginnt",
+    ...editFile("mcp/possible.ts", "if (ahead < -7)", "if (ahead < -6)", { restart: false }),
+  },
+  {
+    guard: "Mengen je Getränk",
+    file: "unit/aendern",
+    test: "Grenzen: Mengen",
+    ...editFile(
+      "mcp/possible.ts",
+      "mismatch(args, { anyOf: variants })",
+      'mismatch(null, { type: "null" })',
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Skala je Journal-Eintrag",
+    file: "unit/aendern",
+    test: "Grenzen: Skala",
+    ...editFile(
+      "mcp/possible.ts",
+      'mismatch(args.value, tag.value, "value")',
+      'mismatch(null, { type: "null" })',
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Leeren geht trotz Skala",
+    file: "unit/aendern",
+    test: "Grenzen: Skala",
+    ...editFile("mcp/possible.ts", "args.value === null ? undefined : ", "", { restart: false }),
+  },
+  {
+    guard: "Verschiedene Einheiten je Plan",
+    file: "unit/aendern",
+    test: "Grenzen: Einheiten",
+    ...editFile("mcp/possible.ts", "units > limits.plan_units_per_call", "false", { restart: false }),
+  },
+  {
+    guard: "Länge eines Plans in Bytes",
+    file: "unit/aendern",
+    test: "Grenzen: Einheiten",
+    ...editFile(
+      "mcp/possible.ts",
+      "new TextEncoder().encode(JSON.stringify(args)).length",
+      "JSON.stringify(args).length",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Vertrag kennt die Muskeln der App",
+    file: "unit/ki",
+    test: "App: Eine Übungssuche",
+    ...editFile(
+      "../../vertrag/1/aktionen.json",
+      '"muscles" : {\n                  "items" : {\n                    "enum" : [\n                      "chest"',
+      '"muscles" : {\n                  "items" : {\n                    "enum" : [\n                      "Brust"',
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Vertrag kennt den Hinweis bei doppeltem Training",
+    file: "unit/ki",
+    test: "App: Ein Gespräch mit drei",
+    ...editFile("../../vertrag/1/aktionen.json", '"hint" : {', '"hinweis" : {', { restart: false }),
+  },
+  {
+    guard: "Nach drei abgelehnten Rücknahmen ist Schluss",
+    file: "aendern",
+    test: "Dreimal abgelehnt",
+    ...edit(ADD, [">= 3 then", ">= 300 then"]),
+  },
+  {
+    guard: "Nur Ablehnen zählt, kein Fehler auf dem iPhone",
+    file: "aendern",
+    test: "Dreimal abgelehnt",
+    ...edit(ADD, ["and d.reason = 'declined'", ""]),
+  },
+  {
+    guard: "Abgelehnte Rücknahmen zählen je Änderung",
+    file: "aendern",
+    test: "Dreimal abgelehnt",
+    ...edit(ADD, ["d.target = v_target.id", "d.connection_id = p_connection"]),
   },
 ];
 

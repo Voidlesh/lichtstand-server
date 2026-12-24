@@ -135,10 +135,14 @@ Deno.test("Biologisches Alter: ohne Journal nur bekannte Einflüsse, die nicht d
   }
 });
 
+const NOW = Date.UTC(2026, 11, 24, 13);
+const { limits, journal_tags } = contract.aktionen;
+const actionOf = (name: string) => contract.aktionen.actions.find(({ id }) => id === name)!;
+
 /** Der Fehler oder null. Jetzt ist der 24.12.2026, 13 Uhr UTC. */
-function problem(args: Json): string | null {
+function problem(args: Json, name = "log_workout", now = NOW): string | null {
   try {
-    requirePossible(args, Date.UTC(2026, 11, 24, 13));
+    requirePossible(actionOf(name), args, contract, now);
     return null;
   } catch (caught) {
     assert(caught instanceof Refusal);
@@ -147,7 +151,8 @@ function problem(args: Json): string | null {
 }
 
 Deno.test("Tage: echt, bis übermorgen, ein Plan beginnt am Montag", () => {
-  for (const date of ["2026-12-24", "2026-12-26", "2024-02-29"]) assertEquals(problem({ date }), null, date);
+  for (const date of ["2026-12-24", "2026-12-26"]) assertEquals(problem({ date }), null, date);
+  assertEquals(problem({ date: "2024-02-29" }, "log_workout", Date.UTC(2024, 2, 1)), null);
   for (const date of ["2026-12-27", "2099-01-01"]) {
     assertEquals(problem({ date }), "date: Der Tag liegt in der Zukunft.");
   }
@@ -157,6 +162,122 @@ Deno.test("Tage: echt, bis übermorgen, ein Plan beginnt am Montag", () => {
   }
   assertEquals(problem({ start: "2027-01-04" }), null);
   assertEquals(problem({ start: "2026-12-24" }), "start: Ein Plan beginnt an einem Montag.");
+});
+
+/** So viele Tage nach heute. */
+const day = (days: number, now = NOW) => new Date(now + days * 86_400_000).toISOString().slice(0, 10);
+
+Deno.test("Grenzen: Tage zurück und voraus wie im Vertrag, einen Tag Spielraum für die Zeitzone", () => {
+  const { oldest_days, plan_start_days_ahead } = limits;
+  assertEquals(problem({ date: day(-oldest_days - 1) }), null);
+  assertEquals(
+    problem({ date: day(-oldest_days - 2) }),
+    `date: Der Tag liegt mehr als ${oldest_days} Tage zurück.`,
+  );
+  // Der letzte erlaubte Tag voraus ist ein Montag, wenn heute passend liegt.
+  for (let shift = 0; shift < 7; shift++) {
+    const now = NOW + shift * 86_400_000;
+    for (const [ahead, fits] of [[plan_start_days_ahead + 1, true], [plan_start_days_ahead + 2, false]]) {
+      const start = day(ahead as number, now);
+      if (new Date(start).getUTCDay() !== 1) continue;
+      const expected = fits ? null : `start: Der Tag liegt mehr als ${plan_start_days_ahead} Tage voraus.`;
+      assertEquals(problem({ start }, "create_plan", now), expected);
+    }
+  }
+});
+
+Deno.test("Grenzen: Ein Plan beginnt frühestens am Montag der laufenden Woche, auch wenn sie beim iPhone noch läuft", () => {
+  const past = "start: Der Tag liegt in einer vergangenen Woche, frühestens geht der Montag dieser Woche.";
+  const at = (day: number) => Date.UTC(2026, 11, day, 5);
+  const [monday, tuesday, sunday] = [at(21), at(22), at(27)] as const;
+  for (
+    const [now, start, expected] of [
+      [monday, "2026-12-21", null],
+      [monday, "2026-12-14", null],
+      [monday, "2026-12-07", past],
+      [tuesday, "2026-12-21", null],
+      [tuesday, "2026-12-14", past],
+      [sunday, "2026-12-21", null],
+      [sunday, "2026-12-14", past],
+    ] as const
+  ) assertEquals(problem({ start }, "create_plan", now), expected, `${new Date(now).toISOString()} ${start}`);
+});
+
+Deno.test("Grenzen: Mengen je Getränk wie im Vertrag", () => {
+  const { variants } = actionOf("log_drink");
+  const drinks = variants!.map(({ properties }) => ({
+    kind: properties!.kind!.enum![0] as string,
+    ...properties!.amount as { minimum: number; maximum: number },
+  }));
+  assertEquals(drinks.map(({ kind }) => kind), schemaOf("log_drink").properties!.kind!.enum);
+  for (const { kind, minimum, maximum } of drinks) {
+    const say = (amount: number) => problem({ kind, amount, time: "08:15" }, "log_drink");
+    assertEquals([minimum, maximum].map(say), [null, null], kind);
+    for (const amount of [minimum - 0.5, maximum + 0.5]) {
+      assertEquals(say(amount), `amount: erwartet Zahl ${minimum} bis ${maximum}`, kind);
+    }
+  }
+});
+
+Deno.test("Grenzen: Skala je Journal-Eintrag wie im Vertrag, leeren geht immer, Eigenes prüft das iPhone", () => {
+  const say = (tag_id: string, value: unknown) =>
+    problem({ tag_id, date: "2026-12-24", value }, "set_journal_entry");
+  for (const { id, value: { minimum, maximum, type } } of journal_tags) {
+    assertEquals([minimum, maximum, null].map((value) => say(id, value)), [null, null, null], id);
+    const wrong = [minimum! - 1, maximum! + 1, ...type === "integer" ? [minimum! + 0.5] : []];
+    const expected = `value: erwartet ${
+      type === "integer" ? "ganze Zahl" : "Zahl"
+    } ${minimum} bis ${maximum}`;
+    for (const value of wrong) assertEquals(say(id, value), expected, id);
+  }
+  assertEquals(say("custom-0a1b2c3d-0000-4000-8000-000000000000", 250), null);
+});
+
+Deno.test("Grenzen: Einheiten und Länge eines Plans wie im Vertrag", () => {
+  const { plan_units_per_call, plan_characters } = limits;
+  const unit = { weekday: 1, title: "Lauf", kind: "running", minutes: 30 };
+  const plan = (units: number, goal = "Kraft") => ({
+    start: "2026-12-28",
+    goal,
+    weeks: [{ repeat: [2, 3], units: Array(units - 1).fill(unit) }, { units: [unit] }],
+  });
+  const say = (args: Json) => problem(args, "create_plan");
+  assertEquals(say(plan(plan_units_per_call)), null);
+  assertStringIncludes(
+    say(plan(plan_units_per_call + 1)) ?? "",
+    `Höchstens ${plan_units_per_call} verschiedene`,
+  );
+  // Bytes, nicht Buchstaben: So zählt die App.
+  const rest = plan_characters - JSON.stringify(plan(2, "")).length;
+  assertEquals(say(plan(2, "x".repeat(rest))), null);
+  assertEquals(say(plan(2, "ä".repeat(rest / 2))), null);
+  assertStringIncludes(say(plan(2, "x".repeat(rest + 1))) ?? "", `höchstens ${plan_characters} Zeichen`);
+  assertStringIncludes(say(plan(2, "ä".repeat(rest / 2 + 1))) ?? "", `höchstens ${plan_characters} Zeichen`);
+});
+
+Deno.test("Grenzen: Jeder gültige Aufruf des Vertrags geht an seinem Tag durch", () => {
+  for (const { name, input, valid } of calls) {
+    if (valid) assertEquals(problem(input, name, Date.UTC(2026, 5, 17, 19)), null, JSON.stringify(input));
+  }
+});
+
+Deno.test("Grenzen: Aufbewahrung und Hinweise an die KI passen zum Vertrag", () => {
+  // Gelöscht wird erst, wenn sich auf dem iPhone nichts mehr zurücknehmen lässt.
+  const sql = Deno.readTextFileSync(
+    new URL("../../supabase/migrations/0007_aenderungen.sql", import.meta.url),
+  );
+  const [, days] = /delete from public\.changes h .* interval '(\d+) days'/.exec(sql)!;
+  assertEquals(Number(days), limits.undo_days);
+
+  const data = JSON.parse(
+    Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/bereich-journal.json", import.meta.url)),
+  ) as AreaData;
+  const area: StoredArea = { data, updated_at: data.as_of, journal_ended: false };
+  const { guide } = JSON.parse(
+    read("get_journal", { from: data.today, to: data.today }, new Map([["journal", area]]), NOW),
+  );
+  const { minimum, maximum } = journal_tags.find(({ id }) => id === "mood")!.value;
+  assertStringIncludes(guide, `scale ${minimum} bis ${maximum},`);
 });
 
 Deno.test("Übungen: aus der Bibliothek oder eigene", () => {

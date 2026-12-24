@@ -17,6 +17,8 @@ const run = async (cwd: string, ...args: string[]): Promise<string | null> => {
 /** Mit git statt über die Schnittstelle von GitHub: Die lässt ohne Anmeldung nur wenige Abrufe zu. */
 async function cloneApp(): Promise<string> {
   const folder = await Deno.makeTempDir();
+  // Kein `finally`: `fail` beendet mit Deno.exit und überspränge es.
+  globalThis.addEventListener("unload", () => Deno.removeSync(folder, { recursive: true }));
   const done = await run(folder, "clone", "--quiet", "--filter=blob:none", "--no-checkout", REPO, ".");
   return done === null ? fail(`${REPO} ist nicht erreichbar.`) : folder;
 }
@@ -142,10 +144,6 @@ if (import.meta.main) {
     fail("Aufruf: deno task vertrag <Commit> oder deno task vertrag --pruefen");
   }
   const app = await cloneApp();
-  try {
-    if (argument === "--pruefen") await check(app);
-    else await fetchContract(app, argument);
-  } finally {
-    await Deno.remove(app, { recursive: true });
-  }
+  if (argument === "--pruefen") await check(app);
+  else await fetchContract(app, argument);
 }

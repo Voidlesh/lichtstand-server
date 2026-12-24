@@ -2,9 +2,9 @@
 // liefert, gerechnet wird hier nichts.
 import type { StoredArea } from "../_shared/areas.ts";
 import type { Json } from "../_shared/body.ts";
+import { newestContract } from "../_shared/catalog.ts";
 
 const MAX_CHARS = 60_000;
-const MAX_DAYS = 92;
 const DAY_MS = 86_400_000;
 
 /** Grund, den die KI dem Nutzer sagen kann. */
@@ -198,7 +198,8 @@ function periodOf(args: Json, today: string): { from: string; to: string } {
   }
   const to = (args.to as string) < today ? args.to as string : today;
   const days = (Date.parse(to) - Date.parse(from)) / DAY_MS + 1;
-  if (days > MAX_DAYS) throw new Refusal(`Höchstens ${MAX_DAYS} Tage auf einmal, das sind ${days}.`);
+  const { longest_period_days: longest } = newestContract().aktionen.limits;
+  if (days > longest) throw new Refusal(`Höchstens ${longest} Tage auf einmal, das sind ${days}.`);
   return { from, to };
 }
 

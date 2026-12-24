@@ -17,11 +17,20 @@ import {
 
 const WRITABLE = ["training", "nutrition", "journal"];
 const WATER = { kind: "water", amount: 300 };
-const MOOD = { tag_id: "mood", date: "2026-06-17", value: 4 };
+/** Die Beispiele spielen am 17.06.2026. Um ganze Wochen verschoben, damit Einträge jung genug und Montage Montage sind. */
+const WEEKS = Math.floor((Date.now() - Date.UTC(2026, 5, 17)) / (7 * 86_400_000));
+const shifted = <T>(value: T): T =>
+  JSON.parse(
+    JSON.stringify(value).replace(
+      /\b\d{4}-\d\d-\d\d\b/g,
+      (day) => new Date(Date.parse(day) + WEEKS * 7 * 86_400_000).toISOString().slice(0, 10),
+    ),
+  );
+const MOOD = shifted({ tag_id: "mood", date: "2026-06-17", value: 4 });
 const WEEK = { from: "2026-06-11", to: "2026-06-17" };
-const { calls } = JSON.parse(
+const { calls } = shifted(JSON.parse(
   Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/aufrufe.json", import.meta.url)),
-) as { calls: { name: string; input: Json; valid: boolean }[] };
+)) as { calls: { name: string; input: Json; valid: boolean }[] };
 const isWrite = (name: string) => !/^(get|search)_/.test(name);
 
 function expect({ status, body }: Reply, code: number, name: string | null, what = ""): void {
@@ -354,7 +363,7 @@ test("Meldungen: nur feste Zustände und Gründe, nur eigene, nur mit dem Token 
   const { state, reason, note } = await stateOf(token, id);
   assertEquals([state, reason], ["rejected", "declined"]);
   assertStringIncludes(note, "Die Person hat es abgelehnt.");
-  const workout = { kind: "running", date: "2026-06-16", time: "18:00", minutes: 45 };
+  const workout = shifted({ kind: "running", date: "2026-06-16", time: "18:00", minutes: 45 });
   const double = await order(token, "log_workout", workout);
   expect(await app.report(double, "applied", "overlap"), 204, null);
   assertStringIncludes((await stateOf(token, double)).note, "gab es schon ein Training");
@@ -590,6 +599,25 @@ test("Zurücknehmen: nur Eigenes, auch mit kurzer Kennung, das iPhone führt es 
   assertStringIncludes(await refused(token, drink.slice(0, 8)), "mehreren Änderungen");
 });
 
+test("Dreimal abgelehnt: Dieselbe Rücknahme nimmt der Server nicht noch einmal an", async () => {
+  const { app, token } = await ready();
+  const [drink, other] = [await order(token), await order(token, "log_drink", amount(400))];
+  for (const id of [drink, other]) await app.report(id, "applied");
+  const decline = async (change_id: string, reason: string) =>
+    expect(await app.report(await order(token, "undo_change", { change_id }), "rejected", reason), 204, null);
+
+  // Ein Fehler auf dem iPhone ist kein Nein der Person.
+  for (let round = 0; round < 4; round++) await decline(drink, "internal");
+  for (let round = 0; round < 3; round++) await decline(drink, "declined");
+  const before = (await rows(app)).length;
+  const { isError, text } = await callTool(token, "undo_change", { change_id: drink });
+  assertEquals([isError, text], [true, "Die Person möchte das behalten."]);
+  assertEquals((await rows(app)).length, before, "kein neuer Auftrag");
+  assertEquals((await stateOf(token, drink)).state, "applied");
+  // Gezählt wird je Änderung.
+  await order(token, "undo_change", { change_id: other });
+});
+
 test("Grenzen je Verbindung: 100 am Tag, 50 offene, danach geht es weiter", async () => {
   const { app, token, id } = await ready();
   let ml = 100;
@@ -776,6 +804,9 @@ test("Fehler nennen die Stelle und was erwartet wird, nie das Gesendete", async 
   const wrong: [string, Json, string][] = [
     ["change_plan", { plan_id: "0a1b2c3d", edits: [unit] }, "edits[0].week: erwartet ganze Zahl 1 bis 16"],
     ["log_drink", { ...WATER, date: "2099-02-31" }, "date: Diesen Tag gibt es nicht."],
+    ["log_drink", { kind: "caffeine", amount: 3000 }, "amount: erwartet Zahl 1 bis 600"],
+    ["set_journal_entry", { ...MOOD, value: 7 }, "value: erwartet ganze Zahl 1 bis 5"],
+    ["set_journal_entry", { ...MOOD, date: "2026-06-17" }, "date: Der Tag liegt mehr als 30 Tage zurück."],
     ["log_drink", { ...WATER, "GEHEIM-feld": "GEHEIM-wert" }, "unbekanntes Feld, erlaubt: "],
   ];
   for (const [name, args, text] of wrong) {
