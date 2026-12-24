@@ -347,6 +347,37 @@ Deno.test("Pläne: Wochen lückenlos und einmal belegt, mindestens eine Einheit,
   assertEquals(problem({ weeks: [{ units: [] }, { units: [unit] }] }, "create_plan"), null);
 });
 
+Deno.test("Pläne: Eine entfernte Einheit kommt in derselben Liste nicht noch einmal vor", () => {
+  const long = "33cc44dd-4c49-4348-5453-54414e440001";
+  const on = (type: string, unit_id = "33cc44dd") => ({
+    ...{ type, unit_id, revision: "4b5a6978" },
+    ...(type === "move" ? { week: 2, weekday: 3 } : type === "update" ? { minutes: 40 } : {}),
+  });
+  const say = (...edits: Json[]) => {
+    assert(fits({ plan_id: "9f8e7d6c", edits }, schemaOf("change_plan")), JSON.stringify(edits));
+    return problem({ edits }, "change_plan");
+  };
+  const gone = (at: number) => `edits[${at}]: Diese Einheit ist in dieser Liste schon entfernt.`;
+  for (const type of ["remove", "move", "update"]) {
+    assertEquals(say(on("remove"), on(type)), gone(1), type);
+    assertEquals(say(on("remove"), { type: "add_week" }, on(type)), gone(2), type);
+  }
+  const added = { type: "add", week: 2, weekday: 3, title: "Lauf", kind: "running", minutes: 30 };
+  for (
+    const edits of [
+      [on("move"), on("update"), on("remove")],
+      [on("move"), on("move")],
+      [on("remove"), on("remove", "55ee66ff"), on("move", "77aa88bb")],
+      [on("remove"), added, added, { type: "rename", name: "Juli" }],
+      // Ob das dieselbe Einheit ist, entscheidet das iPhone.
+      [on("remove"), on("update", long)],
+      [on("remove", long), on("remove")],
+    ]
+  ) assertEquals(say(...edits), null, JSON.stringify(edits));
+  // Der nächste Aufruf beginnt von vorn.
+  assertEquals([say(on("remove")), say(on("remove"))], [null, null]);
+});
+
 Deno.test("Pläne: Umbenennen und Ändern brauchen etwas zum Ändern", () => {
   const known = { type: "update", unit_id: "33cc44dd", revision: "4b5a6978" };
   const say = (edit: Json) => problem({ edits: [{ type: "add_week" }, edit] }, "change_plan");

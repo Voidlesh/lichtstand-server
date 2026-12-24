@@ -112,7 +112,7 @@ Die Nummer allein genügt nicht, sie blieb schon einmal bei verschiedenem Inhalt
 
 Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „2.3“, für Apps mit Vertrag 1 „1.3“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
 
-Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Verschwindet eine Fassung (mehr als drei), können Gespräche aus ihrer Zeit nicht weitergehen.
+Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Verschwindet eine Fassung (mehr als drei), können Gespräche aus ihrer Zeit nicht weitergehen.
 
 `show_chart`, `remember` und `forget` (ab Vertrag 2) hat nur der Assistent in der App. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
 

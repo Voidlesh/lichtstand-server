@@ -34,7 +34,7 @@ export function requirePossible(
   if (problem) throw new Refusal(problem);
   check(args, "", "", limits, now);
   const incomplete = (Array.isArray(args.blocks) && firstProblem("blocks", args.blocks, blockProblem)) ||
-    (Array.isArray(args.edits) && firstProblem("edits", args.edits, editProblem));
+    (Array.isArray(args.edits) && firstProblem("edits", args.edits, editProblem()));
   if (incomplete) throw new Refusal(incomplete);
 }
 
@@ -58,10 +58,17 @@ function blockProblem({ exercise_id, reps, seconds }: Json): string | null {
     : "Das ist keine Halteübung, sie braucht reps statt seconds.";
 }
 
-function editProblem(edit: Json): string | null {
-  const fields = CONTENT[edit.type as string];
-  if (!fields || fields.some((name) => Object.hasOwn(edit, name))) return null;
-  return `Es fehlt, was sich ändern soll: ${fields.join(", ")}.`;
+/** Merkt sich entfernte Einheiten wie `PlanEditor` in der App, deshalb je Aufruf neu. */
+function editProblem(): (edit: Json) => string | null {
+  // Nur gleicher Text zählt: Ob eine kurze und eine lange Kennung dieselbe Einheit meinen, weiß nur das iPhone.
+  const removed = new Set<unknown>();
+  return (edit) => {
+    if (removed.has(edit.unit_id)) return "Diese Einheit ist in dieser Liste schon entfernt.";
+    if (edit.type === "remove") removed.add(edit.unit_id);
+    const fields = CONTENT[edit.type as string];
+    if (!fields || fields.some((name) => Object.hasOwn(edit, name))) return null;
+    return `Es fehlt, was sich ändern soll: ${fields.join(", ")}.`;
+  };
 }
 
 /** Zählt die Wochen wie `PlanBuilder.plan` in der App. */

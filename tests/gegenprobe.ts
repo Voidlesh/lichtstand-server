@@ -1476,7 +1476,35 @@ const probes: Probe[] = [
     guard: "Vorgeschlagenes gilt nicht als gemerkt",
     file: "unit/ki",
     test: "Regeln fürs Merken",
-    ...editFile("ai/prompts/chat.md", "sind nur vorgeschlagen, bis", "gelten, bis", { restart: false }),
+    ...editFile("ai/prompts/chat.md", ", auch bei nur einem Eintrag", "", { restart: false }),
+  },
+  {
+    guard: "Merken nur mit den Werkzeugen dafür",
+    file: "unit/ki",
+    test: "Regeln für Werkzeuge",
+    ...editFile("ai/prompts/chat.md", " Alles, was vor diesem Abschnitt steht, gilt immer.", "", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Sperre einer Fassung gilt für alle",
+    file: "unit/ki",
+    test: "Gesperrt ist",
+    ...editFile("ai/results.ts", "new Set(contracts.flatMap(", "new Set(contracts.slice(0, 1).flatMap(", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Entfernte Einheit nicht noch einmal ändern",
+    file: "unit/aendern",
+    test: "Pläne: Eine entfernte",
+    ...editFile("mcp/possible.ts", "if (removed.has(edit.unit_id))", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Verschiedene Kennungen bleiben dem iPhone überlassen",
+    file: "unit/aendern",
+    test: "Pläne: Eine entfernte",
+    ...editFile("mcp/possible.ts", "removed.has(edit.unit_id)", "removed.size > 0", { restart: false }),
   },
   {
     guard: "Diagramm und Gedächtnis nur für den Assistenten",
