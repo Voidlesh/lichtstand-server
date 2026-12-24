@@ -17,7 +17,8 @@ const run = async (cwd: string, ...args: string[]): Promise<string | null> => {
 /** Mit git statt über die Schnittstelle von GitHub: Die lässt ohne Anmeldung nur wenige Abrufe zu. */
 async function cloneApp(): Promise<string> {
   const folder = await Deno.makeTempDir();
-  // Kein `finally`: `fail` beendet mit Deno.exit und überspränge es.
+  // Kein `finally`: `fail` beendet mit Deno.exit und überspränge es. Nach einem nicht gefangenen Fehler käme `unload`
+  // nicht, deshalb fängt das Ende dieser Datei alles.
   globalThis.addEventListener("unload", () => Deno.removeSync(folder, { recursive: true }));
   const done = await run(folder, "clone", "--quiet", "--filter=blob:none", "--no-checkout", REPO, ".");
   return done === null ? fail(`${REPO} ist nicht erreichbar.`) : folder;
@@ -143,7 +144,11 @@ if (import.meta.main) {
   if (argument !== "--pruefen" && !/^[0-9a-f]{7,40}$/.test(argument)) {
     fail("Aufruf: deno task vertrag <Commit> oder deno task vertrag --pruefen");
   }
-  const app = await cloneApp();
-  if (argument === "--pruefen") await check(app);
-  else await fetchContract(app, argument);
+  try {
+    const app = await cloneApp();
+    if (argument === "--pruefen") await check(app);
+    else await fetchContract(app, argument);
+  } catch (error) {
+    fail(`Abgebrochen: ${Deno.inspect(error)}`);
+  }
 }

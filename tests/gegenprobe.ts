@@ -1358,6 +1358,62 @@ const probes: Probe[] = [
     ),
   },
   {
+    guard: "Keine Woche doppelt im Plan",
+    file: "unit/aendern",
+    test: "Pläne: Wochen",
+    ...editFile("mcp/possible.ts", "if (taken.has(number))", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Keine Woche fehlt im Plan",
+    file: "unit/aendern",
+    test: "Pläne: Wochen",
+    ...editFile("mcp/possible.ts", "if (!taken.has(week))", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Kein Plan ohne Einheit",
+    file: "unit/aendern",
+    test: "Pläne: Wochen",
+    ...editFile("mcp/possible.ts", "units.length > 0) ?", "units.length >= 0) ?", { restart: false }),
+  },
+  {
+    guard: "Höchstens so viele Wochen wie im Vertrag",
+    file: "unit/aendern",
+    test: "Pläne: Wochen",
+    ...editFile("mcp/possible.ts", "if (number > most)", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Halteübungen nach Zeit",
+    file: "unit/aendern",
+    test: "Übungen: Halteübungen",
+    ...editFile("mcp/possible.ts", "timed === undefined || timed", "timed !== null || timed", { restart: false }),
+  },
+  {
+    guard: "Genau eines von Wiederholungen und Zeit",
+    file: "unit/aendern",
+    test: "Übungen: Halteübungen",
+    ...editFile("mcp/possible.ts", "(reps === undefined) === (seconds === undefined)", "false", { restart: false }),
+  },
+  {
+    guard: "Kein Umbenennen ohne Namen",
+    file: "unit/aendern",
+    test: "Pläne: Umbenennen",
+    ...editFile("mcp/possible.ts", 'rename: ["name", "goal"]', 'rename: ["type"]', { restart: false }),
+  },
+  {
+    guard: "Keine Änderung einer Einheit ohne Inhalt",
+    file: "unit/aendern",
+    test: "Pläne: Umbenennen",
+    ...editFile("mcp/possible.ts", 'update: ["title", ', 'update: ["type", "title", ', { restart: false }),
+  },
+  {
+    guard: "Vertragsskript räumt nach einem Absturz auf",
+    file: "vertrag/stand",
+    test: "Auch ein Absturz",
+    ...editFile("../../scripts/vertrag.ts", "fail(`Abgebrochen: ${Deno.inspect(error)}`)", "throw error", {
+      restart: false,
+    }),
+  },
+  {
     guard: "Vertrag kennt die Muskeln der App",
     file: "unit/ki",
     test: "App: Eine Übungssuche",
@@ -1405,7 +1461,7 @@ for (const { guard, file, test, remove, restore } of chosen) {
     const result = await new Deno.Command(Deno.execPath(), {
       args: [
         "test",
-        ...file.startsWith("seite/")
+        .../^(seite|vertrag)\//.test(file)
           ? ["--allow-all"]
           : ["--allow-env", "--allow-net", "--allow-read", "--allow-write=.geheim.lokal"],
         "--env-file=.env.lokal",

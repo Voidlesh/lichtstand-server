@@ -68,8 +68,10 @@ const LIBRARY = (Object.values(EXERCISES).at(-1) as Exercise[]).map((exercise) =
   };
 }).sort((a, b) => a.exercise.name.localeCompare(b.exercise.name, "de"));
 
-const IDS = new Set(LIBRARY.map(({ exercise }) => exercise.id));
-export const isExercise = (id: string): boolean => IDS.has(id);
+const TIMED = new Map(LIBRARY.map(({ exercise }) => [exercise.id, exercise.is_timed]));
+export const isExercise = (id: string): boolean => TIMED.has(id);
+/** Ob sie nach Zeit zählt. Undefined bei eigenen Übungen, die kennt nur das iPhone. */
+export const isTimed = (id: string): boolean | undefined => TIMED.get(id);
 
 /** Kleiner ist besser, null passt nicht: genauer Name, alle Wörter im Namen, sonst irgendwo, zuletzt mitten im Wort. */
 function rank({ name, other }: (typeof LIBRARY)[number], query: string[]): number | null {

@@ -17,6 +17,7 @@
 | `vertrag/` nur mit `deno task vertrag` ändern, Inhalt gleich wie am Commit in `vertrag/STAND` | `deno task stand` in der CI |
 | Antworten, wie die App sie baut, gehen durch die Prüfung | `unit/ki_test.ts` („App: …“), Gegenprobe |
 | Grenzen für Änderungen stehen nur im Vertrag (`variants`, `journal_tags[].value`, `limits`), nie als Zahl im Code | `unit/aendern_test.ts` („Grenzen: …“), Gegenprobe |
+| Was das iPhone sicher ablehnt, lehnt schon der Server ab, mit denselben Regeln wie `PlanBuilder` und `ActionEngine` der App | `possible.ts`, `unit/aendern_test.ts` („Pläne: …“, „Übungen: …“), Gegenprobe |
 | Nach drei abgelehnten Rücknahmen derselben Änderung ist Schluss | `add_change`, `aendern_test.ts`, Gegenprobe |
 | Ein Werkzeugergebnis hat genau die Form, die der Vertrag für diese Aktion nennt (`result`), oder ist die Meldung `failure`. JSON vor der ersten Frage (eigener Block oder eine Zeile) hat die Form von `get_overview`. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld, `illness` und `pain` sperrt `readable_by`. Nicht durchsucht werden freie Namen und Texte, die Frage selbst und `input` früherer Aufrufe; bei Übungen zählt nur die Form der Kennung | `results.ts`, `unit/ki_test.ts`, `ki_test.ts`, Gegenprobe |
 | Notfallnummern 112 und 0800 111 0 111 stehen in `chat.md`, Vergiftung zählt dort als Notfall | `unit/ki_test.ts`, Gegenprobe |

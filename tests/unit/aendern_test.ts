@@ -281,13 +281,83 @@ Deno.test("Grenzen: Aufbewahrung und Hinweise an die KI passen zum Vertrag", () 
 });
 
 Deno.test("Übungen: aus der Bibliothek oder eigene", () => {
-  const blocks = (exercise_id: string) => ({ blocks: [{ exercise_id: "plank" }, { exercise_id }] });
+  const blocks = (exercise_id: string) => ({
+    blocks: [{ exercise_id: "plank", seconds: 30 }, { exercise_id, reps: 8 }],
+  });
   assertEquals(problem(blocks("barbell-bench-press")), null);
   assertEquals(problem(blocks("eigen-0a1b2c3d-0000-4000-8000-000000000000")), null);
   assertStringIncludes(
     problem(blocks("moon-press")) ?? "",
     "blocks[1].exercise_id: Diese Übung gibt es nicht.",
   );
+});
+
+Deno.test("Übungen: Halteübungen nach Zeit, alle anderen nach Wiederholungen, wie auf dem iPhone", () => {
+  const own = "eigen-0a1b2c3d-0000-4000-8000-000000000000";
+  const either = "blocks[0]: Gebraucht wird genau eines von reps und seconds, seconds nur bei Halteübungen.";
+  for (
+    const [exercise_id, amount, expected] of [
+      ["plank", { seconds: 30 }, null],
+      ["plank", { reps: 8 }, "blocks[0]: Das ist eine Halteübung, sie braucht seconds statt reps."],
+      ["plank", { reps: 8, seconds: 30 }, either],
+      ["barbell-bench-press", { reps: 8 }, null],
+      [
+        "barbell-bench-press",
+        { seconds: 30 },
+        "blocks[0]: Das ist keine Halteübung, sie braucht reps statt seconds.",
+      ],
+      ["barbell-bench-press", {}, either],
+      // Eigene Übungen kennt nur das iPhone, genau eines von beiden braucht aber jede.
+      [own, { reps: 8 }, null],
+      [own, { seconds: 30 }, null],
+      [own, {}, either],
+      [own, { reps: 8, seconds: 30 }, either],
+    ] as const
+  ) {
+    const args = { blocks: [{ exercise_id, ...amount }] };
+    assertEquals(problem(args, "save_routine"), expected, JSON.stringify(args));
+  }
+});
+
+Deno.test("Pläne: Wochen lückenlos und einmal belegt, mindestens eine Einheit, wie auf dem iPhone", () => {
+  const most = schemaOf("create_plan").properties!.weeks!.maxItems!;
+  const unit = { weekday: 1, title: "Lauf", kind: "running", minutes: 30 };
+  /** Je Eintrag seine `repeat`, null ohne. */
+  const say = (repeats: (number[] | null)[], units: Json[] = [unit]) =>
+    problem({ weeks: repeats.map((repeat) => repeat ? { repeat, units } : { units }) }, "create_plan");
+  const twice = (at: number) =>
+    `weeks[${at}]: Eine Woche ist doppelt belegt. Jeder Eintrag belegt die nächste freie Woche und dazu die in repeat.`;
+  const rest = Array.from({ length: most - 1 }, (_, at) => at + 2);
+
+  for (const fits of [[null], [[1]], [[2, 3], null], [[3], null], [rest], Array(most).fill(null)]) {
+    assertEquals(say(fits), null, JSON.stringify(fits));
+  }
+  assertEquals(say([[2], [2]]), twice(1));
+  assertEquals(say([null, [1]]), twice(1));
+  assertEquals(say([[2, 2]]), twice(0));
+  assertEquals(say([[3]]), "weeks: Woche 2 fehlt.");
+  assertEquals(say([[2, 5], null]), "weeks: Woche 4 fehlt.");
+  assertEquals(say([rest, null]), `weeks[1]: Ein Plan hat höchstens ${most} Wochen.`);
+  assertEquals(say([[2], null], []), "weeks: Der Plan enthält keine Einheit.");
+  // Eine leere Woche neben einer vollen ist eine Pause.
+  assertEquals(problem({ weeks: [{ units: [] }, { units: [unit] }] }, "create_plan"), null);
+});
+
+Deno.test("Pläne: Umbenennen und Ändern brauchen etwas zum Ändern", () => {
+  const known = { type: "update", unit_id: "33cc44dd", revision: "4b5a6978" };
+  const say = (edit: Json) => problem({ edits: [{ type: "add_week" }, edit] }, "change_plan");
+  assertEquals(say({ type: "rename" }), "edits[1]: Es fehlt, was sich ändern soll: name, goal.");
+  assertEquals(say(known), "edits[1]: Es fehlt, was sich ändern soll: title, minutes, kind, routine_id.");
+  for (
+    const edit of [
+      { type: "rename", name: "Juli" },
+      { type: "rename", goal: "Locker laufen" },
+      { ...known, title: "Lauf" },
+      { ...known, minutes: 40 },
+      { ...known, kind: "running" },
+      { ...known, routine_id: null },
+    ]
+  ) assertEquals(say(edit), null, JSON.stringify(edit));
 });
 
 Deno.test("Namen: Emojis und fremde Schriften bleiben heil, Verstecktes und Leeres nicht", () => {
