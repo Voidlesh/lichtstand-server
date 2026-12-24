@@ -1,7 +1,9 @@
 // GET /account zeigt Umfang und Verbrauch, DELETE /account löscht das Konto.
 import { requireApp } from "../_shared/auth.ts";
+import { inBackground } from "../_shared/background.ts";
 import type { Admin } from "../_shared/db.ts";
 import { ApiError } from "../_shared/http.ts";
+import { ensureProfile } from "../_shared/profile.ts";
 
 export async function account(req: Request): Promise<Response> {
   if (!/^\/account\/?$/.test(new URL(req.url).pathname)) throw new ApiError("not_found");
@@ -14,6 +16,7 @@ export async function account(req: Request): Promise<Response> {
   }
   if (account.blocked) throw new ApiError("blocked");
   await touch(admin, userId);
+  inBackground(ensureProfile(admin, userId));
   const { features, models, quota, photos_left } = account;
   return Response.json({ features, models, quota, photos_left });
 }

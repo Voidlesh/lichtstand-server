@@ -66,3 +66,7 @@ deno_version = 2
 # Jede Function prüft das Token selbst (_shared/auth.ts).
 [functions.account]
 verify_jwt = false
+
+[functions.ai]
+verify_jwt = false
+static_files = ["./functions/ai/prompts/*.md"]

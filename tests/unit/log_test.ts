@@ -37,7 +37,7 @@ Deno.test("Ein unerwarteter Fehler wird zu internal, sein Text steht nirgends", 
 Deno.test("Ablehnung mit Zeitpunkt behält Status und resets_at", async () => {
   let response: Response | undefined;
   await captured(async () => {
-    const route = () => Promise.reject(new ApiError("quota_used", "2026-12-27T23:00:00Z"));
+    const route = () => Promise.reject(new ApiError("quota_used", { resets_at: "2026-12-27T23:00:00Z" }));
     response = await handle(route)(new Request("http://x/"));
   });
   assertEquals(response!.status, 429);
@@ -46,4 +46,21 @@ Deno.test("Ablehnung mit Zeitpunkt behält Status und resets_at", async () => {
     code: "quota_used",
     resets_at: "2026-12-27T23:00:00Z",
   });
+});
+
+Deno.test("Fehlerart und Kennung von Anthropic nur in bekannter Form", async () => {
+  const lines = await captured(() => {
+    log("anthropic_error", {
+      status: 529,
+      error_type: "overloaded_error",
+      request_id: "req_018EeWyXxfu5pfWk",
+    });
+    log("anthropic_error", { error_type: "GEHEIM-art", request_id: "req_GEHEIM-4 5" });
+    log("anthropic_error", { error_type: null, request_id: null });
+  });
+  assertEquals(lines, [
+    '{"event":"anthropic_error","status":529,"error_type":"overloaded_error","request_id":"req_018EeWyXxfu5pfWk"}',
+    '{"event":"anthropic_error","error_type":"other"}',
+    '{"event":"anthropic_error","error_type":"other"}',
+  ]);
 });

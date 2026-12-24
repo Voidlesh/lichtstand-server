@@ -200,3 +200,23 @@ test("Nachtlauf löscht alte Konten und Anfragen, spend bleibt", async () => {
     { schedule: "15 3 * * *", command: "select intern.nightly(now())", active: true },
   ]);
 });
+
+test("Nachtlauf: Ein gescheiterter Schritt hält die anderen nicht auf", async () => {
+  const now = "2026-12-23T03:15:00Z";
+  const stale = await newAccount();
+  await sql`update public.accounts set last_seen = '2026-01-01' where user_id = ${stale}`;
+  await sql`insert into public.requests (at, kind, model, state, day, cost_microusd)
+    values ('2026-01-01T12:00:00Z', 'chat', 'claude-sonnet-5-6', 'done', '2026-01-01', 5)`;
+  // Postgres protokolliert den Text der Anlage, deshalb entsteht die Marke erst beim Auslösen.
+  await sql.unsafe(`create function public.probe_fails() returns trigger language plpgsql
+    as $$ begin raise exception '%-nachtlauf', 'GEHEIM'; end $$;
+    create trigger probe_fails before delete on public.accounts for each row execute function public.probe_fails()`);
+  try {
+    await sql`select intern.nightly(${now}::timestamptz)`;
+  } finally {
+    await sql.unsafe("drop function public.probe_fails() cascade");
+  }
+  const [left] = await sql`select (select count(*) from public.requests) as requests,
+    (select count(*) from public.accounts where user_id = ${stale}) as accounts`;
+  assertEquals({ ...left }, { requests: 0, accounts: 1 });
+});

@@ -4,6 +4,7 @@ import { callFunction, sql, until } from "./integration/_hilfe.ts";
 
 interface Probe {
   guard: string;
+  /** Ohne Ordner liegt der Test in tests/integration. */
   file: string;
   test: string;
   remove: () => Promise<unknown>;
@@ -38,13 +39,19 @@ const run = async (command: string, ...args: string[]) => {
   return new TextDecoder().decode(stdout).trim();
 };
 
-/** Ändert eine gemeinsame Datei der Functions. Ohne Neustart liefe der alte Worker weiter. */
-function editFile(name: string, from: string, to: string): Pick<Probe, "remove" | "restore"> {
-  const path = new URL(`../supabase/functions/_shared/${name}`, import.meta.url);
+/** Ändert eine Datei der Functions. Ohne Neustart liefe der alte Worker weiter, Unit-Tests brauchen ihn nicht. */
+function editFile(
+  name: string,
+  from: string,
+  to: string,
+  { restart = true } = {},
+): Pick<Probe, "remove" | "restore"> {
+  const path = new URL(`../supabase/functions/${name}`, import.meta.url);
   const source = Deno.readTextFileSync(path);
   if (source.split(from).length !== 2) throw new Error(`Stelle nicht eindeutig in ${name}: ${from}`);
   const write = async (text: string) => {
     await Deno.writeTextFile(path, text);
+    if (!restart) return;
     await run("docker", "restart", await run("docker", "ps", "-qf", "name=supabase_edge_runtime_"));
     await until("Functions antworten wieder", async () => {
       const response = await callFunction("account", null).catch(() => null);
@@ -193,17 +200,297 @@ const probes: Probe[] = [
     guard: "Abbruch bucht die Höchstlänge der Ausgabe",
     file: "ausgaben",
     test: "App legt mitten im Strom auf",
-    ...editFile("quota.ts", "output: maxOutput", "output: 0"),
+    ...editFile("_shared/quota.ts", "output: maxOutput", "output: 0"),
   },
   {
     guard: "Ohne gemeldete Eingabe wird nicht abgeschlossen",
     file: "ausgaben",
     test: "App legt auf, bevor",
     ...editFile(
-      "quota.ts",
+      "_shared/quota.ts",
       "return reported && {",
       "return { input: 0, cache_write: 0, cache_read: 0,",
     ),
+  },
+  {
+    guard: "Nachtlauf fängt Fehler je Schritt ab",
+    file: "kontingent",
+    test: "Nachtlauf: Ein gescheiterter Schritt",
+    ...edit("intern.nightly(timestamptz)", [
+      "raise warning 'nachtlauf accounts %', sqlstate;",
+      "return;",
+    ]),
+  },
+  {
+    guard: "Erst reservieren, dann aufrufen",
+    file: "ki",
+    test: "Zwei Konten gleichzeitig",
+    ...editFile(
+      "ai/ai.ts",
+      "await beginRequest(admin, userId, kind, model, newImages)",
+      "(void [beginRequest, kind, model, newImages], crypto.randomUUID())",
+    ),
+  },
+  {
+    guard: "Länge zählt in Bytes, nicht in Zeichen",
+    file: "ki",
+    test: "Zu viele Token",
+    ...editFile(
+      "ai/question.ts",
+      "new TextEncoder().encode(JSON.stringify(messages)).length",
+      "JSON.stringify(messages).length",
+    ),
+  },
+  {
+    guard: "Zu langes wird abgelehnt",
+    file: "ki",
+    test: "Zu viele Token",
+    ...editFile("ai/answer.ts", "if (input_tokens > maxInput)", "if (input_tokens < 0 * maxInput)"),
+  },
+  {
+    guard: "Fehler von Anthropic kosten nichts",
+    file: "ki",
+    test: "Fehler vor dem Strom",
+    ...editFile("ai/answer.ts", "if (wasRefusedByApi(caught)) call.refused();", ""),
+  },
+  {
+    guard: "Eigene Monatsgrenze der Console wird erkannt",
+    file: "ki",
+    test: "Fehler vor dem Strom",
+    ...editFile("_shared/anthropic.ts", "(workspace )?API", "API"),
+  },
+  {
+    guard: "Abgebrochene Aufrufe kosten",
+    file: "ki",
+    test: "App legt auf",
+    ...editFile("ai/bill.ts", "if (this.#refused)", "if (this.#refused || this.#output === null)"),
+  },
+  {
+    guard: "Kein fremder Fehlertext im Strom",
+    file: "ki",
+    test: "Strom bricht mittendrin ab",
+    ...editFile(
+      "ai/answer.ts",
+      'data: JSON.stringify({ type: "error", error: { type, message: type } })',
+      "data",
+    ),
+  },
+  {
+    guard: "Abgerissener Strom gilt nicht als fertig",
+    file: "ki",
+    test: "Strom bricht mittendrin ab",
+    ...editFile("ai/answer.ts", "if (!complete)", "if (!complete && end !== end)"),
+  },
+  {
+    guard: "Zeitgrenze",
+    file: "ki",
+    test: "Zeitgrenze",
+    // Ganz ohne Grenze hinge der Test.
+    ...editFile("ai/answer.ts", "this.#timedOut = true;", ""),
+  },
+  {
+    guard: "Mahlzeit: einmal still wiederholen",
+    file: "ki",
+    test: "Mahlzeit passt nicht",
+    ...editFile("ai/answer.ts", 'if (end === "schema_enforcement_failed") continue;', ""),
+  },
+  {
+    guard: "Beide Aufrufe der Mahlzeit werden gebucht",
+    file: "ki",
+    test: "Mahlzeit passt nicht",
+    ...editFile("ai/answer.ts", "total(this.#calls)", "total(this.#calls.slice(-1))"),
+  },
+  {
+    guard: "Verlauf geht unverändert durch",
+    file: "ki",
+    test: "Drei Werkzeugrunden",
+    ...editFile(
+      "ai/question.ts",
+      "messages: messages as Anthropic.MessageParam[],",
+      'messages: JSON.parse(JSON.stringify(messages).normalize("NFKC")) as Anthropic.MessageParam[],',
+    ),
+  },
+  {
+    guard: "Unbekannte Felder in Ergebnissen werden abgelehnt",
+    file: "ki",
+    test: "Unerlaubtes wird",
+    ...editFile(
+      "ai/results.ts",
+      "Object.hasOwn(properties, name) && fits",
+      "!Object.hasOwn(properties, name) || fits",
+    ),
+  },
+  {
+    guard: "Kennungen haben die Form des Vertrags",
+    file: "unit/ki",
+    test: "Kennungen: nur",
+    ...editFile("ai/results.ts", 'new RegExp(schema.pattern, "u").test(value) && ', "", { restart: false }),
+  },
+  {
+    guard: "illness und pain gehen nicht an den Assistenten",
+    file: "unit/ki",
+    test: "Kennungen: nur",
+    ...editFile("ai/results.ts", " && !hidden.has(value)", "", { restart: false }),
+  },
+  {
+    guard: "Unbekannte Auswahl wird abgelehnt",
+    file: "unit/ki",
+    test: "Misslungene Aktion",
+    ...editFile("ai/results.ts", "if (schema.enum && !schema.enum.includes(value)) return false;", "", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Meldung einer misslungenen Aktion geht durch",
+    file: "unit/ki",
+    test: "Misslungene Aktion",
+    ...editFile("ai/results.ts", ", contract.aktionen.failure as unknown as Schema", "", { restart: false }),
+  },
+  {
+    guard: "Länge freier Texte zählt in Codepunkten",
+    file: "unit/ki",
+    test: "Eigene Namen",
+    ...editFile("ai/results.ts", "[...value].length", "value.length", { restart: false }),
+  },
+  {
+    guard: "Jede Aktion hat ihre eigene Form",
+    file: "unit/ki",
+    test: "Ergebnisse, die der Vertrag",
+    ...editFile("ai/results.ts", "id === action", 'id === "get_sleep"', { restart: false }),
+  },
+  {
+    guard: "Ergebnis braucht seinen Aufruf",
+    file: "unit/ki",
+    test: "Ergebnisse, die der Vertrag",
+    ...editFile(
+      "ai/question.ts",
+      "calls.get(block.tool_use_id) ?? reject()",
+      'calls.get(block.tool_use_id) ?? "get_sleep"',
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Übersicht vor der ersten Frage wird geprüft",
+    file: "ki",
+    test: "Unerlaubtes wird",
+    ...editFile("ai/question.ts", "checkContext(messages[0] as Json, contract);", ""),
+  },
+  {
+    guard: "Die eigene Frage bleibt frei",
+    file: "unit/ki",
+    test: "Übersicht vor der ersten Frage",
+    ...editFile("ai/question.ts", "texts.slice(0, -1).every", "texts.every", { restart: false }),
+  },
+  {
+    guard: "Vom Foto wird nur der Kopf dekodiert",
+    file: "unit/ki",
+    test: "Foto: Maße",
+    ...editFile("ai/photo.ts", "Math.ceil((at + count) / 3) * 4", "undefined", { restart: false }),
+  },
+  {
+    guard: "Nach 504 bleibt die Reservierung",
+    file: "ki",
+    test: "Fünf Störungen",
+    ...editFile(
+      "_shared/anthropic.ts",
+      "return caught.status <= 500 || caught.status === 529;",
+      "return true;",
+    ),
+  },
+  {
+    guard: "Nach dem Auflegen auf die ersten Zahlen warten",
+    file: "ki",
+    test: "App legt auf",
+    ...editFile("ai/answer.ts", "if (this.#calls.at(-1)?.hasInput) this.#stop", "if (true) this.#stop"),
+  },
+  {
+    guard: "Leeres Guthaben wird erkannt",
+    file: "ki",
+    test: "Fehler vor dem Strom",
+    ...editFile("_shared/anthropic.ts", 'if (status === 402 || type === "billing_error")', "if (false)"),
+  },
+  {
+    guard: "Unbekanntes Profil hält die Anfrage nicht auf",
+    file: "ki",
+    test: "Unbekanntes Profil",
+    ...editFile("ai/answer.ts", "if (!profile || !isUnexplained400(caught)) throw caught;", "throw caught;"),
+  },
+  {
+    guard: "Ein vorhandenes Profil wird nie umgangen",
+    file: "ki",
+    test: "Unbekanntes Profil",
+    ...editFile("_shared/profile.ts", "    return false;\n  } catch", "  } catch"),
+  },
+  {
+    guard: "Nur Werkzeuge aus dem Vertrag",
+    file: "ki",
+    test: "Unerlaubtes wird",
+    ...editFile("ai/question.ts", "if (!tools.has(text(block.name))) reject();", ""),
+  },
+  {
+    guard: "Höchstens 3 Bilder",
+    file: "ki",
+    test: "Unerlaubtes wird",
+    ...editFile("ai/question.ts", "MAX_IMAGES = 3", "MAX_IMAGES = 4"),
+  },
+  {
+    guard: "Nur Bilder seit der letzten Antwort zählen",
+    file: "ki",
+    test: "Ein altes Bild",
+    ...editFile("ai/question.ts", "message > lastAnswer", "message > lastAnswer - 9"),
+  },
+  {
+    guard: "Neue Fassung im laufenden Gespräch fällt auf",
+    file: "ki",
+    test: "Fassung: alt",
+    ...editFile("ai/question.ts", "if (body.revision !== revision)", 'if (body.revision === "")'),
+  },
+  {
+    guard: "Störungen brauchen die Woche nicht auf",
+    file: "ki",
+    test: "Fünf Störungen",
+    ...editFile("_shared/anthropic.ts", "caught.status <= 500", "caught.status < 500"),
+  },
+  {
+    guard: "Anthropic bekommt nicht die Kennung des Kontos",
+    file: "ki",
+    test: "metadata.user_id",
+    ...editFile("_shared/profile.ts", "pseudonym: row.anthropic_pseudonym", "pseudonym: userId"),
+  },
+  {
+    guard: "Anfragen tragen das Profil des Kontos",
+    file: "ki",
+    test: "Gespräch: Aufruf",
+    ...editFile("ai/params.ts", "{ user_profile_id: profile }", "{}"),
+  },
+  {
+    guard: "Ein vorhandenes Profil wird nicht neu angelegt",
+    file: "profil",
+    test: "Profil entsteht einmal",
+    ...editFile("_shared/profile.ts", "if ((await attributionOf(admin, userId)).profile) return;", ""),
+  },
+  {
+    guard: "TelefonSeelsorge steht in den Regeln",
+    file: "unit/ki",
+    test: "Regeln nennen 112",
+    ...editFile("ai/prompts/chat.md", " unter 0800 111 0 111", "", { restart: false }),
+  },
+  {
+    guard: "Zu alte Fassung wird abgelehnt",
+    file: "unit/ki",
+    test: "Ältere Fassung",
+    ...editFile(
+      "_shared/catalog.ts",
+      'number < oldest ? "app_outdated" : "invalid_request"',
+      '"invalid_request"',
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Unbekannte Fehlerarten stehen nicht im Protokoll",
+    file: "unit/log",
+    test: "Fehlerart und Kennung",
+    ...editFile("_shared/log.ts", '?? "other"', "?? (value as never)", { restart: false }),
   },
 ];
 
@@ -223,7 +510,7 @@ for (const { guard, file, test, remove, restore } of probes) {
         "--env-file=.env.lokal",
         "--filter",
         test,
-        `tests/integration/${file}_test.ts`,
+        `tests/${file.includes("/") ? file : `integration/${file}`}_test.ts`,
       ],
       env: { NO_COLOR: "1" },
     }).output();
