@@ -59,6 +59,10 @@ function problemOf(text: string, field: string, limits: Limits, now: number): st
     const ahead = (day.getTime() - now + now % DAY) / DAY;
     if (field === "start") {
       if (day.getUTCDay() !== 1) return "Ein Plan beginnt an einem Montag.";
+      // Frühestens der Montag der laufenden Woche. Ist beim iPhone noch Sonntag, liegt der 7 Tage zurück.
+      if (ahead < -7) {
+        return "Der Tag liegt in einer vergangenen Woche, frühestens geht der Montag dieser Woche.";
+      }
       const most = limits.plan_start_days_ahead;
       return ahead > most + 1 ? `Der Tag liegt mehr als ${most} Tage voraus.` : null;
     }

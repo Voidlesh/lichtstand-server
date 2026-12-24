@@ -5,6 +5,7 @@ import { assertEquals, assertMatch } from "@std/assert";
 const ROOT = new URL("../../", import.meta.url).pathname;
 
 async function check(root: string): Promise<{ code: number; text: string }> {
+  const temp = await Deno.makeTempDir();
   const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
     args: [
       "run",
@@ -16,8 +17,11 @@ async function check(root: string): Promise<{ code: number; text: string }> {
       `${root}scripts/vertrag.ts`,
       "--pruefen",
     ],
-    env: { NO_COLOR: "1" },
+    env: { NO_COLOR: "1", TMPDIR: temp },
   }).output();
+  const left = [...Deno.readDirSync(temp)].map(({ name }) => name);
+  await Deno.remove(temp, { recursive: true });
+  assertEquals(left, [], "Das Skript räumt auch nach einem Fehler auf");
   return { code, text: new TextDecoder().decode(stdout) + new TextDecoder().decode(stderr) };
 }
 

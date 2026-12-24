@@ -1287,6 +1287,18 @@ const probes: Probe[] = [
     ...editFile("mcp/possible.ts", "ahead > most + 1 ?", "ahead > most ?", { restart: false }),
   },
   {
+    guard: "Kein Planbeginn in einer vergangenen Woche",
+    file: "unit/aendern",
+    test: "Grenzen: Ein Plan beginnt",
+    ...editFile("mcp/possible.ts", "if (ahead < -7)", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Spielraum für das iPhone, bei dem noch Sonntag ist",
+    file: "unit/aendern",
+    test: "Grenzen: Ein Plan beginnt",
+    ...editFile("mcp/possible.ts", "if (ahead < -7)", "if (ahead < -6)", { restart: false }),
+  },
+  {
     guard: "Mengen je Getränk",
     file: "unit/aendern",
     test: "Grenzen: Mengen",

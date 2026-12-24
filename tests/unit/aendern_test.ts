@@ -186,6 +186,23 @@ Deno.test("Grenzen: Tage zurück und voraus wie im Vertrag, einen Tag Spielraum 
   }
 });
 
+Deno.test("Grenzen: Ein Plan beginnt frühestens am Montag der laufenden Woche, auch wenn sie beim iPhone noch läuft", () => {
+  const past = "start: Der Tag liegt in einer vergangenen Woche, frühestens geht der Montag dieser Woche.";
+  const at = (day: number) => Date.UTC(2026, 11, day, 5);
+  const [monday, tuesday, sunday] = [at(21), at(22), at(27)] as const;
+  for (
+    const [now, start, expected] of [
+      [monday, "2026-12-21", null],
+      [monday, "2026-12-14", null],
+      [monday, "2026-12-07", past],
+      [tuesday, "2026-12-21", null],
+      [tuesday, "2026-12-14", past],
+      [sunday, "2026-12-21", null],
+      [sunday, "2026-12-14", past],
+    ] as const
+  ) assertEquals(problem({ start }, "create_plan", now), expected, `${new Date(now).toISOString()} ${start}`);
+});
+
 Deno.test("Grenzen: Mengen je Getränk wie im Vertrag", () => {
   const { variants } = actionOf("log_drink");
   const drinks = variants!.map(({ properties }) => ({
