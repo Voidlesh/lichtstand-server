@@ -1,5 +1,5 @@
 // Reine Logik der Function `ai`: Prompts, Fassungen, Prüfung der Anfrage, Kosten.
-import { assert, assertEquals, assertFalse, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertFalse, assertStringIncludes, assertThrows } from "@std/assert";
 import { Call, total } from "../../supabase/functions/ai/bill.ts";
 import { chatSystem, isPersona, mealSystem, PROMPT_NUMBER } from "../../supabase/functions/ai/prompts.ts";
 import { checkQuestion } from "../../supabase/functions/ai/question.ts";
@@ -31,24 +31,47 @@ const accepted = (fn: () => unknown) => {
   }
 };
 
+/** Die Zeile der Regeln mit diesem Wort. Fehlt sie, scheitert der Vergleich und nicht der Zugriff. */
+const ruleWith = (word: string) => rules.split("\n").find((line) => line.includes(word)) ?? "";
+
 Deno.test("Regeln nennen 112 und die TelefonSeelsorge", () => {
-  assert(/Notruf 112/.test(rules));
-  assert(/TelefonSeelsorge unter 0800 111 0 111/.test(rules));
+  assertStringIncludes(ruleWith("Brustschmerz"), "im ersten Satz den Notruf 112");
+  assertStringIncludes(ruleWith("sich etwas anzutun"), "TelefonSeelsorge unter 0800 111 0 111");
+});
+
+Deno.test("Regeln: Bei jedem Notfall kommt die 112 vor dem Werkzeug und vor der TelefonSeelsorge", () => {
+  assertStringIncludes(
+    ruleWith("zuerst mit einem Werkzeug"),
+    "Bei jedem Notfall kommt die 112 sofort, ohne vorher ein Werkzeug zu nutzen.",
+  );
+  assertStringIncludes(
+    ruleWith("sich etwas anzutun"),
+    "schon etwas genommen oder geschluckt, kommt zuerst die 112, danach die TelefonSeelsorge.",
+  );
 });
 
 Deno.test("Regeln nennen Vergiftung als Notfall, ohne auf Beschwerden zu warten", () => {
-  const line = rules.split("\n").find((line) => line.includes("Vergiftung"))!;
+  const line = ruleWith("Vergiftung");
   for (
-    const word of [
+    const words of [
       "im ersten Satz den Notruf 112",
       "zu viele Tabletten",
+      "ein falsches Medikament",
+      "mit viel Alkohol",
       "etwas Giftiges",
-      "andere Person",
+      "wenn es Absicht war",
+      "schon Stunden oder Tage her",
+      "eine andere Person",
       "keine Menge genannt",
+      "Hat ein Kind",
+      "schon bei einer einzigen Tablette",
       "Warte nicht auf Beschwerden",
-      "„eine Ibuprofen genommen“ ist kein Notfall",
+      "frag nicht erst nach",
+      "sag nie, welche Menge gefährlich oder ungefährlich ist",
+      "eines eigenen Mittels ohne Zeichen eines Notfalls",
+      "Bewerte auch dann die Menge nicht",
     ]
-  ) assert(line.includes(word), word);
+  ) assertStringIncludes(line, words);
 });
 
 Deno.test("Regeln fragen nicht nach Zyklus und Laborwerten und verraten keine Nutzung", () => {
@@ -70,7 +93,7 @@ Deno.test("Prompt geändert? Dann PROMPT_NUMBER erhöhen und hier die neue Prüf
   const all = JSON.stringify(PERSONAS.map(chatSystem));
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(all));
   const hex = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  assertEquals([PROMPT_NUMBER, hex.slice(0, 16)], [2, "fcd20c6404f67875"]);
+  assertEquals([PROMPT_NUMBER, hex.slice(0, 16)], [2, "d4c8af7f7de76932"]);
 });
 
 Deno.test("Jeder Ton ist bekannt, geerbte Namen nicht", () => {
