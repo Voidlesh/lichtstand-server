@@ -4,10 +4,12 @@
 // USAGE bei Opus:    2 100 × 4 + 1 000 × 5    + 5 000 × 0,20 + 88 × 20 = 8 400 + 5 000 + 1 000 + 1 760 = 16 160
 // Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
 import { assert, assertEquals, assertFalse, assertMatch, assertNotEquals } from "@std/assert";
+import { PROMPT_NUMBER } from "../../supabase/functions/ai/prompts.ts";
 import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";
 import { callFunction, newSession, setSwitch, spendTotal, sql, test, until } from "./_hilfe.ts";
 import { ask, assistantMessage, chat, image, jpeg, type Json, meal, say, send, testAi } from "./_ki.ts";
 
+const REVISION = `1.${PROMPT_NUMBER}`;
 const SONNET_COST = 8_080;
 const OPUS_COST = 16_160;
 const ABORT_COST = 67_200;
@@ -80,7 +82,7 @@ testAi("Gespräch: Aufruf wie vorgesehen, Strom unverändert, richtig gebucht", 
   // 8 080 von 1 500 000, auf vier Stellen abgeschnitten.
   assertEquals(answer.last, {
     type: "done",
-    revision: "1.1",
+    revision: REVISION,
     quota: { used: 0.0053, resets_at: reset!.at },
   });
   await booked(["done", SONNET_COST]);
@@ -391,7 +393,7 @@ testAi("Drei Werkzeugrunden gehen Byte für Byte durch", async (anthropic) => {
   assertEquals([changed.status, changed.last], [409, {
     type: "error",
     code: "revision_changed",
-    revision: "1.1",
+    revision: REVISION,
   }]);
   await until("auch das ist mit 0 gebucht", async () => (await requests()).at(-1)![0] === "done");
   assertEquals(await spendTotal(), 4 * SONNET_COST);
@@ -522,13 +524,13 @@ testAi("Fassung: alt, neu, unlesbar", async (anthropic) => {
     const { status, last } = await ask(token, chat(change));
     return [status, last];
   };
-  const changed = { type: "error", code: "revision_changed", revision: "1.1" };
+  const changed = { type: "error", code: "revision_changed", revision: REVISION };
   assertEquals(await code({ revision: "1.0" }), [409, changed]);
   assertEquals(await code({ revision: "2.1" }), [409, changed]);
   assertEquals(await code({ contract: 0 }), [409, { type: "error", code: "app_outdated" }]);
   assertEquals(await code({ revision: "GEHEIM-1" }), [400, { type: "error", code: "invalid_request" }]);
   assertEquals(anthropic.received.length, 0);
-  assertEquals((await ask(token, chat({ revision: "1.1" }))).last.type, "done");
+  assertEquals((await ask(token, chat({ revision: REVISION }))).last.type, "done");
 });
 
 testAi("Mahlzeit: Schema, kein Werkzeug, Antwort in einem Stück", async (anthropic) => {
