@@ -1,8 +1,8 @@
 // Übertragung vom iPhone: nur, was der Vertrag beschreibt, nur verschlüsselt, und Löschen geht immer.
-import { assert, assertEquals, assertFalse, assertRejects, assertStringIncludes } from "@std/assert";
-import { API, DIRECT, setSwitch, sql, test } from "./_hilfe.ts";
+import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
+import { setSwitch, sql, test } from "./_hilfe.ts";
 import type { Json } from "./_ki.ts";
-import { App, AREAS, callTool, connectAi, example, type Reply, reply } from "./_verbinden.ts";
+import { App, AREAS, callTool, connectAi, example, type Reply } from "./_verbinden.ts";
 
 const stored = async (app: App): Promise<string[]> => {
   const rows = await sql`select area from public.areas where user_id = ${app.session.userId} order by area`;
@@ -136,59 +136,64 @@ test("Pfade und Methoden", async () => {
   expect(await app.call("sync/areas/sleep", { method: "PUT", body: "{kaputt" }), 400, "invalid_request");
 });
 
-/** Schickt den ersten Teil, der Rest kommt mit `finish`. */
-async function slowUpload(app: App, base: string) {
-  const data = example("sleep");
-  const bytes = new TextEncoder().encode(JSON.stringify({ schema: data.schema, as_of: data.as_of, data }));
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-  const writer = writable.getWriter();
-  const abort = new AbortController();
-  const response = reply(fetch(`${base}/sync/areas/sleep`, {
-    method: "PUT",
-    headers: { authorization: `Bearer ${app.session.token}`, "content-type": "application/json" },
-    body: readable,
-    signal: abort.signal,
-  }));
-  response.catch(() => {});
-  await writer.write(bytes.slice(0, 100));
-  await new Promise((resolve) => setTimeout(resolve, 700));
-  const finish = async () => {
-    await writer.write(bytes.slice(100));
-    await writer.close();
-    return await response;
-  };
-  return { finish, response, abort: () => abort.abort() };
-}
-
 for (const path of ["sync/areas/sleep", "sync"]) {
+  // Das lokale Gateway reicht die Anfrage erst weiter, wenn sie ganz da ist, also erst nach dem Löschen.
   test(`Langsames Hochladen, dazwischen DELETE /${path}: danach liegt nichts da`, async () => {
     const app = await App.signedIn();
-    const upload = await slowUpload(app, DIRECT);
+    const data = example("sleep");
+    const { sleep: sharing } = await app.startSharing();
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({ schema: data.schema, as_of: data.as_of, sharing, data }),
+    );
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = writable.getWriter();
+    const upload = app.call("sync/areas/sleep", { method: "PUT", body: readable });
+    await writer.write(bytes.slice(0, 100));
+    await new Promise((resolve) => setTimeout(resolve, 700));
     expect(await app.call(path, { method: "DELETE" }), 204, null);
-    expect(await upload.finish(), 409, "sharing_stopped");
+    await writer.write(bytes.slice(100));
+    await writer.close();
+
+    const refused = await upload;
+    assertEquals([refused.status, refused.body], [409, { type: "error", code: "sharing_stopped" }]);
+    expect(await app.put("sleep", data), 409, "sharing_stopped", "auch beim Wiederholen");
     assertEquals(await stored(app), []);
-    expect(await app.put("sleep", example("sleep")), 204, null, "ein neues Hochladen geht");
+    await app.startSharing();
+    expect(await app.put("sleep", data), 204, null, "neu freigegeben");
+    assertEquals(await stored(app), ["sleep"]);
   });
 }
 
-test("Die App bricht ihr Hochladen ab und löscht dann: Auch über das Gateway liegt nichts da", async () => {
+test("Freigabe-Nummer: Pflicht, je Bereich, jedes Beenden erhöht sie", async () => {
   const app = await App.signedIn();
-  const upload = await slowUpload(app, `${API}/functions/v1`);
-  upload.abort();
-  expect(await app.call("sync", { method: "DELETE" }), 204, null);
-  await assertRejects(() => upload.response);
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const other = await App.signedIn();
+  const first = await app.startSharing();
+  assertEquals(Object.keys(first).sort(), [...AREAS].sort());
+  for (const sharing of [undefined, null, "1", 0, -1, 1.5, 2 ** 31]) {
+    expect(await app.put("sleep", example("sleep"), { sharing }), 400, "invalid_request", String(sharing));
+  }
+  expect(await app.put("sleep", example("sleep"), { sharing: first.sleep! + 1 }), 409, "sharing_stopped");
   assertEquals(await stored(app), []);
+
+  await app.call("sync/areas/sleep", { method: "DELETE" });
+  expect(await app.put("sleep", example("sleep")), 409, "sharing_stopped");
+  expect(await app.put("load", example("load")), 204, null, "anderer Bereich bleibt freigegeben");
+  const second = await app.startSharing();
+  assertEquals(second, { ...first, sleep: first.sleep! + 1 });
+
+  await app.call("sync", { method: "DELETE" });
+  for (const area of AREAS) expect(await app.put(area, example(area)), 409, "sharing_stopped", area);
+  const third = await app.startSharing();
+  for (const area of AREAS) assert(third[area]! > second[area]!, area);
+  assertEquals(await other.startSharing(), first, "fremdes Konto");
 });
 
 test("Hochladen und Löschen gleichzeitig: nie bleibt etwas liegen, keine Verklemmung", async () => {
   const app = await App.signedIn();
   for (let round = 0; round < 10; round++) {
-    const [{ started }] = await sql`select public.start_upload() as started` as unknown as [
-      { started: Date },
-    ];
+    const { sleep } = await app.startSharing();
     const save = () =>
-      sql`select public.save_area(${app.session.userId}, 'sleep', ${started}, 1, now(), '\\x00') as ok`;
+      sql`select public.save_area(${app.session.userId}, 'sleep', ${sleep!}, 1, now(), '\\x00') as ok`;
     await Promise.all([save(), save(), sql`select public.stop_sharing(${app.session.userId})`, save()]);
     assertEquals(await stored(app), [], `Runde ${round}`);
   }

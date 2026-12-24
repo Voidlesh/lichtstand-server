@@ -8,8 +8,10 @@ import { fields, readJson, reject } from "../_shared/body.ts";
 import { unwrap } from "../_shared/db.ts";
 import { ApiError } from "../_shared/http.ts";
 
-/** Platz für `schema` und `as_of` um den Bereich herum. */
+/** Platz für `schema`, `as_of` und `sharing` um den Bereich herum. */
 const ENVELOPE_BYTES = 200;
+/** Mehr fasst `int` in Postgres nicht. */
+const MAX_INT = 2 ** 31 - 1;
 
 export async function sync(req: Request): Promise<Response> {
   const [, , areas, area, ...rest] = new URL(req.url).pathname.replace(/\/$/, "").split("/");
@@ -27,9 +29,9 @@ export async function sync(req: Request): Promise<Response> {
 async function replaceArea(req: Request, { userId, account, admin }: AppCaller, area: string): Promise<void> {
   if (account.blocked) throw new ApiError("blocked");
   if (!account.features.sync) throw new ApiError("sync_off");
-  const started = unwrap(await admin.rpc("start_upload", {}));
   const body = await readJson(req, MAX_AREA_BYTES + ENVELOPE_BYTES, "area_too_large");
-  const { schema, as_of, data } = fields(body, ["schema", "as_of", "data"]);
+  const { schema, as_of, sharing, data } = fields(body, ["schema", "as_of", "sharing", "data"]);
+  if (!Number.isInteger(sharing) || (sharing as number) < 1 || (sharing as number) > MAX_INT) reject();
   if (!Number.isInteger(schema) || typeof as_of !== "string") reject();
   if (!isAreaData(data, areaSchema(area, schema as number))) reject();
   // Uhrzeit mit Zeitzone. Ohne sie wüsste die KI nicht, wie alt die Werte sind.
@@ -40,5 +42,5 @@ async function replaceArea(req: Request, { userId, account, admin }: AppCaller, 
     reject();
   }
   if (data.schema !== schema || data.as_of !== as_of) reject();
-  await saveArea(admin, userId, area, data, started);
+  await saveArea(admin, userId, area, data, sharing as number);
 }

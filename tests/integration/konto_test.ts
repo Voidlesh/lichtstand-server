@@ -16,6 +16,7 @@ import {
   sql,
   test,
 } from "./_hilfe.ts";
+import { AREAS } from "./_verbinden.ts";
 
 const expectError = async (response: Response, status: number, code: string, message?: string) => {
   assertEquals([response.status, await response.json()], [status, { type: "error", code }], message);
@@ -36,6 +37,7 @@ test("GET /account nennt Umfang, Verbrauch und Fotos und merkt sich den Kontakt"
     models: ["standard", "thorough"],
     quota: { used: 0.42, resets_at: expected!.resets_at },
     photos_left: 27,
+    sharing: Object.fromEntries(AREAS.map((area) => [area, 1])),
   });
   const [seen] =
     await sql`select last_seen >= current_date - 1 as ok from public.accounts where user_id = ${userId}`;

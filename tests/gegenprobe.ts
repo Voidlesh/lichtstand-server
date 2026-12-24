@@ -70,7 +70,7 @@ const CLAIM = "public.claim_pairing(text, text, boolean, integer, text)";
 const CONFIRM = "public.confirm_pairing(uuid, integer)";
 const STATE = "public.connection_state(uuid, uuid, timestamptz)";
 const AUDIENCE = "intern.set_audience(jsonb)";
-const SAVE = "public.save_area(uuid, text, timestamptz, integer, timestamptz, bytea)";
+const SAVE = "public.save_area(uuid, text, integer, integer, timestamptz, bytea)";
 const STOP = "public.stop_sharing(uuid, text)";
 const COUNT = "intern.count_call(uuid, timestamptz)";
 
@@ -742,10 +742,10 @@ const probes: Probe[] = [
     ...editFile("_shared/profile.ts", '          log("profile_not_deleted");\n          continue;', ""),
   },
   {
-    guard: "Hochladen von vor dem Löschen wird abgelehnt",
+    guard: "Ein Hochladen gilt nur mit der aktuellen Freigabe-Nummer",
     file: "sync",
     test: "Langsames Hochladen",
-    ...edit(SAVE, ["or v_stopped >= p_started", ""]),
+    ...edit(SAVE, ["or intern.sharing_number(v_account, p_area) <> p_sharing", ""]),
   },
   {
     guard: "Lange benutzte Programme bleiben 180 Tage",
@@ -799,6 +799,18 @@ const probes: Probe[] = [
     file: "profil",
     test: "Konto während des Anlegens",
     ...editFile("_shared/profile.ts", "if (kept.length === 0)", "if (kept.length < 0)"),
+  },
+  {
+    guard: "Freigabe-Nummer steigt beim Beenden eines Bereichs",
+    file: "sync",
+    test: "Langsames Hochladen",
+    ...edit(STOP, ["(sharing_areas ->> p_area)::int, 0) + 1", "(sharing_areas ->> p_area)::int, 0)"]),
+  },
+  {
+    guard: "Freigabe-Nummer steigt beim Beenden der Übertragung",
+    file: "sync",
+    test: "Langsames Hochladen",
+    ...edit(STOP, ["set sharing_all = sharing_all + 1", "set sharing_all = sharing_all"]),
   },
   {
     guard: "Hochladen und Löschen sperren dieselbe Kontozeile",

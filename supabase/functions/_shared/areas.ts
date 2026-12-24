@@ -52,19 +52,31 @@ export function isAreaData(value: unknown, schema: Schema): value is AreaData {
     (value as { is_demo?: boolean }).is_demo === false;
 }
 
-/** `started`: Beginn des Hochladens nach der Uhr der Datenbank. Endete seitdem eine Freigabe, wird nichts gespeichert. */
+/** Die Nummer, die jedes `PUT` eines Bereichs mitschickt. Wer die Freigabe beendet, macht sie ungültig. */
+export async function sharingNumbers(admin: Admin, userId: string): Promise<Record<string, number>> {
+  const numbers = unwrap(
+    await admin.rpc("sharing_numbers", { p_user: userId, p_areas: Object.keys(newest.areas) }),
+  );
+  if (!numbers) throw new ApiError("unauthorized");
+  return numbers;
+}
+
+/**
+ * `sharing`: Nummer vom Beginn der Freigabe. Die Meldung nennt die neue nicht, sonst käme Gelöschtes beim
+ * Wiederholen zurück.
+ */
 export async function saveArea(
   admin: Admin,
   userId: string,
   area: string,
   { guide: _, ...data }: AreaData,
-  started: string,
+  sharing: number,
 ): Promise<void> {
   const saved = unwrap(
     await admin.rpc("save_area", {
       p_user: userId,
       p_area: area,
-      p_started: started,
+      p_sharing: sharing,
       p_schema: data.schema as number,
       p_as_of: data.as_of as string,
       p_payload: await seal(userId, area, JSON.stringify(data)),

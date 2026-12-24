@@ -25,7 +25,3 @@ EOF
 
 supabase start
 (umask 077 && supabase status -o env > .env.lokal)
-# Am Gateway vorbei: Es reicht eine Anfrage erst weiter, wenn sie ganz da ist.
-functions=$(docker ps -qf name=supabase_edge_runtime_)
-ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$functions")
-echo "FUNCTIONS_DIRECT=\"http://$ip:8081\"" >> .env.lokal

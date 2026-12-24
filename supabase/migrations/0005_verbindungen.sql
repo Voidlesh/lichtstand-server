@@ -237,9 +237,15 @@ create function public.stop_sharing(p_user uuid, p_area text default null) retur
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  -- Dieselbe Sperre wie save_area. Was vor diesem Zeitpunkt zu laden begann, wird nicht mehr gespeichert.
+  -- Dieselbe Sperre wie save_area. Mit der neuen Nummer gilt kein Hochladen von vorher mehr.
   perform from public.accounts where user_id = p_user for update;
-  update public.accounts set sharing_stopped_at = clock_timestamp() where user_id = p_user;
+  if p_area is null then
+    update public.accounts set sharing_all = sharing_all + 1 where user_id = p_user;
+  else
+    update public.accounts
+    set sharing_areas = sharing_areas || jsonb_build_object(p_area, coalesce((sharing_areas ->> p_area)::int, 0) + 1)
+    where user_id = p_user;
+  end if;
   delete from public.areas where user_id = p_user and (p_area is null or area = p_area);
   if p_area is null then
     delete from public.pairings where user_id = p_user;

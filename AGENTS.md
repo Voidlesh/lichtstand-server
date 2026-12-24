@@ -22,7 +22,7 @@
 | Verbinden nur mit Code, Zahl und Zustimmung auf dem iPhone. Jede Zeile der Angriffstabelle in der README ist ein Test | `verbinden_test.ts` („Angriff: …“), Gegenprobe |
 | Eine KI liest nur mit gültiger Verbindung und nur ihre Bereiche, beides wird bei jedem Aufruf neu gelesen | `requireConnection`, `mcp_test.ts`, Gegenprobe |
 | Trennen, Verkleinern und Löschen gehen auch gesperrt und mit ausgeschaltetem Schalter | `verbinden_test.ts`, `sync_test.ts`, Gegenprobe |
-| Bereiche speichert nur `save_area`, mit derselben Kontosperre wie `stop_sharing`. Was vor dem Löschen begann, wird abgelehnt | `sync_test.ts`, Gegenprobe |
+| Bereiche speichert nur `save_area`, mit derselben Kontosperre wie `stop_sharing`. Es verlangt die aktuelle Freigabe-Nummer, jedes Beenden erhöht sie | `sync_test.ts`, Gegenprobe |
 | Hinweise an die KI schreibt der Server, `guide` der App kommt nie durch | `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | `/verbinden` behält `Cross-Origin-Opener-Policy: unsafe-none`, sonst erfährt ChatGPT nichts von der Verbindung | `tests/seite` („Als Popup“), Gegenprobe |
 | Seite und Server erlauben dieselben Adressen | `unit/seite_test.ts` |

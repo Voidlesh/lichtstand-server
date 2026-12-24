@@ -157,8 +157,16 @@ export class App {
     this.call(`connect/connections/${id}`, post({ areas, write_areas }, "PATCH"));
   disconnect = (id: string): Promise<Reply> => this.call(`connect/connections/${id}`, { method: "DELETE" });
 
-  put(area: string, data: Json, change: Json = {}): Promise<Reply> {
-    const body = { schema: data.schema, as_of: data.as_of, data, ...change };
+  private sharing?: Record<string, number>;
+
+  /** Beginn einer Freigabe: Diese Nummern schickt die App mit, bis sie wieder eine beginnt. */
+  async startSharing(): Promise<Record<string, number>> {
+    return this.sharing = (await this.call("account")).body.sharing ?? {};
+  }
+
+  async put(area: string, data: Json, change: Json = {}): Promise<Reply> {
+    const { [area]: sharing } = this.sharing ?? await this.startSharing();
+    const body = { schema: data.schema, as_of: data.as_of, sharing, data, ...change };
     return this.call(`sync/areas/${area}`, post(body, "PUT"));
   }
 }

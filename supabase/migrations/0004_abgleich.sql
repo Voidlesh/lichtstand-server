@@ -12,26 +12,36 @@ alter table public.areas enable row level security;
 revoke all on public.areas from anon, authenticated;
 grant select, insert, update, delete on public.areas to service_role;
 
--- Wann zuletzt eine Freigabe beendet wurde. Ein Hochladen, das davor begann, darf nichts mehr hinschreiben.
-alter table public.accounts add column sharing_stopped_at timestamptz;
+-- Freigabe-Nummer je Bereich. Jedes Beenden erhöht sie, ein Hochladen gilt nur mit der aktuellen. So ist egal, wie
+-- lange eine Anfrage unterwegs war. sharing_all zählt für alle Bereiche, auch für solche, die erst später dazukommen.
+alter table public.accounts
+  add column sharing_all int not null default 1,
+  add column sharing_areas jsonb not null default '{}';
 
--- Zeit der Datenbank, sonst entschieden verschieden gehende Uhren.
-create function public.start_upload() returns timestamptz
-language sql volatile security definer set search_path = ''
-as $$ select clock_timestamp() $$;
+create function intern.sharing_number(p_account public.accounts, p_area text) returns int
+language sql immutable set search_path = ''
+as $$ select p_account.sharing_all + coalesce((p_account.sharing_areas ->> p_area)::int, 0) $$;
 
--- Falsch, wenn seit p_started eine Freigabe endete oder es das Konto nicht mehr gibt.
+create function public.sharing_numbers(p_user uuid, p_areas text[]) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_object_agg(n.area, intern.sharing_number(a, n.area))
+  from public.accounts a cross join unnest(p_areas) as n (area)
+  where a.user_id = p_user
+$$;
+
+-- Falsch, wenn die Freigabe seitdem endete oder es das Konto nicht mehr gibt.
 create function public.save_area(
-  p_user uuid, p_area text, p_started timestamptz, p_schema int, p_as_of timestamptz, p_payload bytea
+  p_user uuid, p_area text, p_sharing int, p_schema int, p_as_of timestamptz, p_payload bytea
 ) returns boolean
 language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_stopped timestamptz;
+  v_account public.accounts;
 begin
   -- Dieselbe Sperre wie stop_sharing: Eines von beiden kommt immer ganz zuerst.
-  select sharing_stopped_at into v_stopped from public.accounts where user_id = p_user for update;
-  if not found or v_stopped >= p_started then
+  select * into v_account from public.accounts where user_id = p_user for update;
+  if not found or intern.sharing_number(v_account, p_area) <> p_sharing then
     return false;
   end if;
   insert into public.areas (user_id, area, schema, as_of, payload, updated_at)
@@ -41,5 +51,5 @@ begin
   return true;
 end
 $$;
-grant execute on function public.start_upload(),
-  public.save_area(uuid, text, timestamptz, int, timestamptz, bytea) to service_role;
+grant execute on function public.sharing_numbers(uuid, text[]),
+  public.save_area(uuid, text, int, int, timestamptz, bytea) to service_role;

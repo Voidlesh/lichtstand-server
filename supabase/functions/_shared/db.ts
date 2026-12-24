@@ -114,12 +114,15 @@ type Database = {
           | { state: "approved"; user: string; id: string; redirect: string }
           | { state: string; reason?: string | null };
       };
-      start_upload: { Args: Record<never, never>; Returns: string };
+      sharing_numbers: {
+        Args: { p_user: string; p_areas: string[] };
+        Returns: Record<string, number> | null;
+      };
       save_area: {
         Args: {
           p_user: string;
           p_area: string;
-          p_started: string;
+          p_sharing: number;
           p_schema: number;
           p_as_of: string;
           p_payload: string;

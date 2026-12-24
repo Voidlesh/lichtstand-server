@@ -86,7 +86,7 @@ test("Jede Funktion in public lehnt den Aufruf ab, nichts wird gebucht", async (
     p_redirect: "",
     p_area: "sleep",
     p_client: crypto.randomUUID(),
-    p_started: new Date().toISOString(),
+    p_sharing: 1,
     p_schema: 1,
     p_as_of: new Date().toISOString(),
     p_payload: "",

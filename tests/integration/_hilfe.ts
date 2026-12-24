@@ -10,8 +10,6 @@ function env(name: string): string {
 }
 
 export const API = env("API_URL");
-/** Ohne Gateway: Die Function beginnt, bevor der Inhalt ganz da ist. */
-export const DIRECT = env("FUNCTIONS_DIRECT");
 export const PUBLISHABLE = env("PUBLISHABLE_KEY");
 export const SECRET = env("SECRET_KEY");
 

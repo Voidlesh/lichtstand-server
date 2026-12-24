@@ -1,4 +1,5 @@
 // GET /account zeigt Umfang und Verbrauch, DELETE /account löscht das Konto.
+import { sharingNumbers } from "../_shared/areas.ts";
 import { requireApp } from "../_shared/auth.ts";
 import { inBackground } from "../_shared/background.ts";
 import type { Admin } from "../_shared/db.ts";
@@ -19,7 +20,8 @@ export async function account(req: Request): Promise<Response> {
   inBackground(ensureProfile(admin, userId));
   inBackground(deleteProfiles(admin));
   const { features, models, quota, photos_left } = account;
-  return Response.json({ features, models, quota, photos_left });
+  const sharing = await sharingNumbers(admin, userId);
+  return Response.json({ features, models, quota, photos_left, sharing });
 }
 
 /** Alles Weitere hängt mit `on delete cascade` an auth.users, Kostenzeilen verlieren nur den Bezug. */
