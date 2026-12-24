@@ -353,7 +353,11 @@ testAi("Drei Werkzeugrunden gehen Byte für Byte durch", async (anthropic) => {
     const results = message.content.filter((block: Json) => block.type === "tool_use").map((block: Json) => ({
       type: "tool_result",
       tool_use_id: block.id,
-      content: JSON.stringify({ note: "GEHEIM-ergebnis", score: 81 }),
+      content: JSON.stringify(
+        block.name === "log_drink"
+          ? { summary: "GEHEIM-ergebnis", change_id: "0a1b2c3d" }
+          : { error: "internal", message: "GEHEIM-ergebnis" },
+      ),
     }));
     if (results.length > 0) messages.push({ role: "user", content: results });
   }
@@ -384,6 +388,20 @@ testAi("Unerlaubtes wird vor dem Aufruf abgelehnt", async (anthropic) => {
   const history = (block: Json) => ({
     messages: [say("a"), { role: "assistant", content: [block] }, say("b")],
   });
+  const afterTool = (name: string, content: Json) =>
+    chat({
+      messages: [
+        say("a"),
+        { role: "assistant", content: [{ type: "tool_use", id: "t", name, input: {} }] },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "t", content: JSON.stringify(content) }],
+        },
+      ],
+    });
+  const logged = { summary: "250 ml Wasser eingetragen", change_id: "0a1b2c3d" };
+  const failed = { error: "invalid", message: "Höchstens 92 Tage auf einmal." };
+  const overview = { as_of: "2026-06-17T19:00:00+02:00", today: "2026-06-17", is_demo: false, areas: {} };
   const invalid: Record<string, Json> = {
     "eigener System-Text": chat({ system: "GEHEIM-system" }),
     "System-Rolle": chat({ messages: [say("a"), { ...say("b"), role: "system" }, say("c")] }),
@@ -400,14 +418,15 @@ testAi("Unerlaubtes wird vor dem Aufruf abgelehnt", async (anthropic) => {
     "Bild mit 1,6 MB": chat(user(image(jpeg(800, 600, 1_600_000)))),
     "Bild ist kein JPEG": chat(user(image(btoa("GEHEIM-kein-bild")))),
     "Bild als Adresse": chat(user({ type: "image", source: { type: "url", url: "https://example.com/a" } })),
-    "Zyklus im Ergebnis": chat(
-      user({ type: "tool_result", tool_use_id: "t", content: '{"cycle":{"day":3}}' }),
-    ),
-    "Zyklustag im Ergebnis": chat(
-      user({ type: "tool_result", tool_use_id: "t", content: '{"cycle_day":3}' }),
-    ),
-    "Krankheit im Ergebnis": chat(
-      user({ type: "tool_result", tool_use_id: "t", content: '{"entries":[{"tag_id":"illness"}]}' }),
+    "Zyklus im Ergebnis": afterTool("log_drink", { ...logged, cycle: { day: 3 } }),
+    "Krankheit im Ergebnis": afterTool("get_overview", {
+      ...overview,
+      areas: { journal: { entries: [{ date: "2026-06-17", tag_id: "illness", value: 1 }] } },
+    }),
+    "Ergebnis einer anderen Aktion": afterTool("get_overview", logged),
+    "Fehlermeldung mit fremdem Feld": afterTool("log_drink", { ...failed, cycle_day: 3 }),
+    "Ergebnis ohne Aufruf": chat(
+      user({ type: "tool_result", tool_use_id: "t", content: JSON.stringify(logged) }),
     ),
     "Blutzucker in der Übersicht": chat(
       user(text('Übersicht: {"areas":{"glucose":{}}}'), text("Wie geht es mir?")),
@@ -440,6 +459,11 @@ testAi("Unerlaubtes wird vor dem Aufruf abgelehnt", async (anthropic) => {
     chat(user(image(jpeg(1568, 1568, 1_500_000)), image(small), image(small), text("a"))),
   );
   assertEquals(answer.last.type, "done");
+  for (
+    const [name, content] of Object.entries({ log_drink: logged, get_sleep: failed, get_overview: overview })
+  ) {
+    assertEquals((await ask(token, afterTool(name, content))).last.type, "done", name);
+  }
 });
 
 testAi("Zu viele Token werden gezählt und vor dem Aufruf abgelehnt", async (anthropic) => {

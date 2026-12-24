@@ -71,13 +71,9 @@ function readState(): Map<number, string> {
 function modules(numbers: number[]): string {
   const imports = numbers.flatMap((n) => [
     `import aktionen${n} from "./${n}/aktionen.json" with { type: "json" };`,
-    `import bereiche${n} from "./${n}/bereiche.json" with { type: "json" };`,
     `import mahlzeit${n} from "./${n}/mahlzeit.json" with { type: "json" };`,
-    `import uebungen${n} from "./${n}/uebungen.json" with { type: "json" };`,
   ]);
-  const entries = numbers.map((n) =>
-    `  ${n}: { aktionen: aktionen${n}, bereiche: bereiche${n}, mahlzeit: mahlzeit${n}, uebungen: uebungen${n} },`
-  );
+  const entries = numbers.map((n) => `  ${n}: { aktionen: aktionen${n}, mahlzeit: mahlzeit${n} },`);
   return [
     "// Erzeugt von scripts/vertrag.ts, nicht von Hand ändern.",
     ...imports,

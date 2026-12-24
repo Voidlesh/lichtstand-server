@@ -85,14 +85,16 @@ export function checkQuestion(value: unknown, pickContract = contractOf): Questi
   if (messages.length > MAX_MESSAGES) throw new ApiError("conversation_too_long");
   const tools = new Set(assistantTools(contract).map((tool) => tool.name));
   const images: { message: number; length: number }[] = [];
+  /** Kennung des Aufrufs → Aktion. */
+  const calls = new Map<unknown, string>();
   messages.forEach((message, index) => {
     const { role, content } = fields(message, ["role", "content"]);
     for (const block of list(content)) {
-      if (role === "assistant") checkAssistantBlock(block, tools);
+      if (role === "assistant") checkAssistantBlock(block, tools, calls);
       else if (role !== "user") reject();
       else if ((block as Json | null)?.type === "image") {
         images.push({ message: index, length: checkImage(block) });
-      } else checkUserBlock(block, contract);
+      } else checkUserBlock(block, calls, contract);
     }
   });
   if (images.length > MAX_IMAGES) reject();
@@ -131,21 +133,21 @@ function checkContext(first: Json, contract: Contract): void {
   if (!texts.slice(0, -1).every(({ text }) => isAllowedContext(text as string, contract))) reject();
 }
 
-function checkUserBlock(value: unknown, contract: Contract): void {
+function checkUserBlock(value: unknown, calls: Map<unknown, string>, contract: Contract): void {
   const type = (value as Json | null)?.type;
   if (type === "text") {
     const block = fields(value, ["type", "text"]);
     if (text(block.text).trim() === "") reject();
   } else if (type === "tool_result") {
     const block = fields(value, ["type", "tool_use_id", "content"], ["is_error"]);
-    text(block.tool_use_id);
+    const action = calls.get(block.tool_use_id) ?? reject();
     if (block.is_error !== undefined && typeof block.is_error !== "boolean") reject();
-    if (!isAllowedResult(text(block.content), block.is_error === true, contract)) reject();
+    if (!isAllowedResult(text(block.content), action, contract)) reject();
   } else reject();
 }
 
 /** Felder wie in der Antwort von Anthropic, weil die App ihre Blöcke unverändert zurückschickt. */
-function checkAssistantBlock(value: unknown, tools: Set<string>): void {
+function checkAssistantBlock(value: unknown, tools: Set<string>, calls: Map<unknown, string>): void {
   const type = (value as Json | null)?.type;
   if (type === "text") {
     const block = fields(value, ["type", "text"], ["citations"]);
@@ -159,8 +161,8 @@ function checkAssistantBlock(value: unknown, tools: Set<string>): void {
     text(fields(value, ["type", "data"]).data);
   } else if (type === "tool_use") {
     const block = fields(value, ["type", "id", "name", "input"], ["caller"]);
-    text(block.id);
     if (!tools.has(text(block.name))) reject();
+    calls.set(text(block.id), block.name as string);
     if (typeof block.input !== "object" || block.input === null || Array.isArray(block.input)) reject();
     if (block.caller !== undefined && fields(block.caller, ["type"]).type !== "direct") reject();
   } else reject();

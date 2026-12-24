@@ -15,7 +15,7 @@
 | Am Verlauf der App ändert der Server nichts | `ki_test.ts` („Drei Werkzeugrunden“), Gegenprobe |
 | Regeln oder Ton geändert: `PROMPT_NUMBER` erhöhen | Prüfsumme in `unit/ki_test.ts` |
 | `vertrag/` nur mit `deno task vertrag` ändern | `deno task vertrag --pruefen` in der CI |
-| In Werkzeugergebnissen und in der Übersicht vor der ersten Frage (JSON als eigener Block oder in einer Zeile) sind nur Felder, Auswahlwerte und Kennungen erlaubt, die der Vertrag oder die Liste in `results.ts` nennt. Zyklus, Laborwerte, Blutzucker, Blutdruck, `illness` und `pain` stehen dort nicht. Freie Namen und Texte, die Frage selbst und die Werte in `input` früherer Aufrufe prüft der Server nicht | `results.ts`, `unit/ki_test.ts`, `ki_test.ts`, Gegenprobe |
+| Ein Werkzeugergebnis hat genau die Form, die der Vertrag für diese Aktion nennt (`result`), oder ist die Meldung `failure`. JSON vor der ersten Frage (eigener Block oder eine Zeile) hat die Form von `get_overview`. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld, `illness` und `pain` sperrt `readable_by`. Nicht durchsucht werden freie Namen und Texte, die Frage selbst und `input` früherer Aufrufe; bei Übungen zählt nur die Form der Kennung | `results.ts`, `unit/ki_test.ts`, `ki_test.ts`, Gegenprobe |
 | Notfallnummern 112 und 0800 111 0 111 stehen in `chat.md` | `unit/ki_test.ts`, Gegenprobe |
 | Preise, Reservierungen und Grenzen stehen nur in SQL | `scripts/pruefe.sh` für den Umfang, sonst Durchsicht |
 | Umfang nur über `accountState()` | `scripts/pruefe.sh` |

@@ -6,11 +6,18 @@ import { ApiError } from "./http.ts";
 export interface Contract {
   aktionen: {
     contract: number;
-    actions: { id: string; summary: string; channels: string[]; schema: Record<string, unknown> }[];
+    actions: {
+      id: string;
+      summary: string;
+      channels: string[];
+      schema: Record<string, unknown>;
+      /** Fehlt nur bei Aktionen, die der Server selbst beantwortet. */
+      result?: Record<string, unknown>;
+    }[];
+    failure: Record<string, unknown>;
+    journal_tags: { id: string; readable_by: string[] }[];
   };
   mahlzeit: Record<string, unknown>;
-  bereiche: { areas: Record<string, Record<string, unknown>> };
-  uebungen: { id: string; equipment: string }[];
 }
 
 /** Kennt der Server nur neuere Fassungen, muss die App aktualisiert werden. */

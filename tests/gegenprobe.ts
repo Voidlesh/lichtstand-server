@@ -314,37 +314,60 @@ const probes: Probe[] = [
     guard: "Unbekannte Felder in Ergebnissen werden abgelehnt",
     file: "ki",
     test: "Unerlaubtes wird",
-    ...editFile("ai/results.ts", "if (!fields.has(name)) return false;", ""),
+    ...editFile(
+      "ai/results.ts",
+      "Object.hasOwn(properties, name) && fits",
+      "!Object.hasOwn(properties, name) || fits",
+    ),
   },
   {
-    guard: "Unbekannte Kennungen werden abgelehnt",
+    guard: "Kennungen haben die Form des Vertrags",
     file: "unit/ki",
-    test: "Ergebnisse, die der Vertrag",
-    ...editFile("ai/results.ts", "|| ids.has(content)", "|| content", { restart: false }),
+    test: "Kennungen: nur",
+    ...editFile("ai/results.ts", 'new RegExp(schema.pattern, "u").test(value) && ', "", { restart: false }),
+  },
+  {
+    guard: "illness und pain gehen nicht an den Assistenten",
+    file: "unit/ki",
+    test: "Kennungen: nur",
+    ...editFile("ai/results.ts", " && !hidden.has(value)", "", { restart: false }),
   },
   {
     guard: "Unbekannte Auswahl wird abgelehnt",
     file: "unit/ki",
-    test: "Ergebnisse, die der Vertrag",
-    ...editFile("ai/results.ts", "if (allowed && !allowed.has(content)) return false;", "", {
+    test: "Misslungene Aktion",
+    ...editFile("ai/results.ts", "if (schema.enum && !schema.enum.includes(value)) return false;", "", {
       restart: false,
     }),
   },
   {
-    guard: "Text statt Ergebnis nur als kurze Fehlermeldung",
+    guard: "Meldung einer misslungenen Aktion geht durch",
     file: "unit/ki",
-    test: "Ergebnisse, die der Vertrag",
-    ...editFile("ai/results.ts", "return isError && content.length <= MAX_ERROR_TEXT;", "return true;", {
-      restart: false,
-    }),
+    test: "Misslungene Aktion",
+    ...editFile("ai/results.ts", ", contract.aktionen.failure as unknown as Schema", "", { restart: false }),
   },
   {
-    guard: "Freie Namen werden nicht durchsucht",
+    guard: "Länge freier Texte zählt in Codepunkten",
     file: "unit/ki",
     test: "Eigene Namen",
-    ...editFile("ai/results.ts", 'name === "id" ||', 'name === "id" || name === "name" ||', {
-      restart: false,
-    }),
+    ...editFile("ai/results.ts", "[...value].length", "value.length", { restart: false }),
+  },
+  {
+    guard: "Jede Aktion hat ihre eigene Form",
+    file: "unit/ki",
+    test: "Ergebnisse, die der Vertrag",
+    ...editFile("ai/results.ts", "id === action", 'id === "get_sleep"', { restart: false }),
+  },
+  {
+    guard: "Ergebnis braucht seinen Aufruf",
+    file: "unit/ki",
+    test: "Ergebnisse, die der Vertrag",
+    ...editFile(
+      "ai/question.ts",
+      "calls.get(block.tool_use_id) ?? reject()",
+      'calls.get(block.tool_use_id) ?? "get_sleep"',
+      { restart: false },
+    ),
   },
   {
     guard: "Übersicht vor der ersten Frage wird geprüft",
