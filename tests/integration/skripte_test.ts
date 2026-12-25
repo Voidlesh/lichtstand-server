@@ -4,7 +4,8 @@ import { API, begin, newAccount, newSession, noteSecrets, SECRET, signup, sql, t
 
 async function script(name: string, ...args: string[]): Promise<{ code: number; text: string }> {
   const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
-    args: ["run", "--allow-env", "--allow-net", `scripts/${name}.ts`, ...args],
+    // Ohne `--quiet` stünden beim ersten Start Zeilen über Downloads hinter dem Code.
+    args: ["run", "--quiet", "--allow-env", "--allow-net", `scripts/${name}.ts`, ...args],
     env: { SUPABASE_URL: API, SUPABASE_SECRET_KEY: SECRET },
   }).output();
   const text = new TextDecoder().decode(stdout) + new TextDecoder().decode(stderr);
