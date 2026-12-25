@@ -28,7 +28,7 @@
     "frozen": true
   },
   "tasks": {
-    "pruefen": "deno fmt --check && deno lint && deno check supabase/functions/account supabase/functions/ai supabase/functions/sync supabase/functions/connect supabase/functions/mcp scripts tests/nachgestellt tests/gegenprobe.ts tests/unit tests/integration tests/seite tests/vertrag && scripts/pruefe.sh",
+    "pruefen": "scripts/pruefen.sh",
     "unit": "deno test --allow-env --allow-read tests/unit",
     "browser": "deno run --allow-all npm:playwright@1.66.1 install --with-deps chromium",
     "seite": "deno test --allow-all --env-file=.env.lokal tests/seite",

@@ -51,4 +51,5 @@
 | Keine Schlüssel und keine Adresse eines echten Projekts im Repo | `scripts/pruefe.sh` |
 | Test-Functions werden nie veröffentlicht | `scripts/pruefe.sh`, `.gitignore` |
 | Gleiche feste Fassungen in jeder `deno.json`, Actions nur mit festem Commit | `scripts/pruefe.sh`, `deno.lock` |
+| Format, Lint, Typen und Regeln gelten nur als grün, wenn `deno task pruefen` mit „alles grün“ endet. Einzelne Befehle zählen nicht | `scripts/pruefen.sh`, derselbe Befehl in der CI |
 | Ein Test für einen Schutz wird ohne ihn rot | `deno task gegenprobe`, neuen Schutz dort eintragen |

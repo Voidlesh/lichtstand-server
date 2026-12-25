@@ -125,7 +125,7 @@ Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Num
 Alles läuft in GitHub Actions bei jedem PR ([ci.yml](.github/workflows/ci.yml)). Von Hand, mit Docker, [Deno](https://deno.com) und der [Supabase CLI](https://supabase.com/docs/guides/local-development), nicht auf dem Live-Server:
 
 ```bash
-deno task pruefen && deno task unit      # ohne Docker
+deno task pruefen && deno task unit      # ohne Docker. Das erste endet mit „alles grün“ oder „rot: …“
 scripts/lokal.sh --wegwerf               # startet den Stapel, ändert config.toml: eigene Kopie des Repos nehmen
 deno task integration
 deno task browser && deno task seite     # Seite in Chromium. BILDER=<Ordner> legt Bilder aller Zustände ab
