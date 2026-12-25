@@ -1,15 +1,15 @@
 # Lichtstand-Server
 
-Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die eigene KI (MCP). Er läuft auf Supabase (Postgres, Anmeldung, Edge Functions). Es gibt noch kein echtes Projekt, bisher läuft alles nur in der CI.
+Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die eigene KI (MCP). Er läuft auf Supabase (Postgres, Anmeldung, Edge Functions). Das echte Projekt gibt es seit dem 25.12.2026, Adresse und Einstellungen stehen im Dashboard. `ai` und `mcp` sind dort noch aus.
 
 ## Was er heute tut
 
 - **Konto:** Ein anonymes Konto je iPhone, nur mit Einladungscode. Der Hook prüft den Code, ein Trigger zieht ihn ab und ist die zweite Sperre, falls der Hook am echten Projekt nicht eingeschaltet ist.
 - **`GET /functions/v1/account`:** Umfang, Verbrauch der Woche, nächster Neustart, übrige Fotos, Freigabe-Nummer je Bereich.
-- **`DELETE /functions/v1/account`:** Löscht das Konto. In unseren Tabellen bleiben nur die Kostenzeilen, ohne Bezug zur Person, höchstens 90 Tage. Supabase Auth notiert die Löschung mit der vollen Kennung des Kontos, in `auth.audit_log_entries` (der Nachtlauf löscht das nach 7 Tagen, Handprüfung 5 schaltet es ab) und im eigenen Protokoll, so lange Supabase es aufbewahrt.
+- **`DELETE /functions/v1/account`:** Löscht das Konto. In unseren Tabellen bleiben nur die Kostenzeilen, ohne Bezug zur Person, höchstens 90 Tage. Supabase Auth notiert die Löschung mit der vollen Kennung des Kontos, in `auth.audit_log_entries` (der Nachtlauf löscht das nach 7 Tagen, Handprüfung 5 schaltet es ab) und im eigenen Protokoll, so lange Supabase es aufbewahrt. Auch bei gewöhnlichen Aufrufen steht die volle Kennung in den Protokollen von Supabase: im Pfad der Aufrufe an Datenbank und Auth (`edge_logs`) und bei jeder Anmeldung (`auth_logs`), dort und in `function_edge_logs` auch die IP-Adresse. Unsere eigenen Zeilen kürzen sie auf 8 Zeichen, Inhalte stehen in keinem Protokoll.
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
 - **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage, Einträge im Auth-Protokoll älter als 7 Tage, seit 30 Tagen nicht erneuerte Bereiche, alte Codes, vor 30 Tagen getrennte Verbindungen und Änderungen nach 30 Tagen löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
-- **`POST /functions/v1/ai`:** Gespräch (`chat`) und Essensschätzung (`meal`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
+- **`POST /functions/v1/ai`:** Gespräch (`chat`), Essensschätzung (`meal`) und Karten (`cards`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
 - **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), vergisst der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen. Verschwindet ein Konto, egal ob über die App, den Nachtlauf oder `konto-loeschen.ts`, merkt ein Trigger die Kennung in `deleted_profiles` vor. Jeder Aufruf von `account` löscht nebenher bis zu fünf davon bei Anthropic. Was scheitert, steht als `profile_not_deleted` im Protokoll und kommt nach einer Stunde wieder dran.
 - **`/functions/v1/sync`:** Das iPhone überträgt Bereiche, die der Nutzer für seine eigene KI freigibt (`PUT /sync/areas/<Bereich>`, immer ganz). Angenommen wird nur die Form aus dem Vertrag. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld und ergeben 400. Gespeichert wird verschlüsselt (AES-256-GCM, je Konto ein eigener Schlüssel aus `DATA_KEY`). Das schützt Datenbank und Sicherungen; der Server selbst kann die Werte lesen, sonst könnte er der KI nicht antworten. `DELETE /sync/areas/<Bereich>` löscht einen Bereich und nimmt ihn allen Verbindungen, `DELETE /sync` löscht alles und trennt alle. Jedes `PUT` trägt die Freigabe-Nummer des Bereichs (`sharing`, aus `GET /account`). Beide `DELETE` erhöhen sie, mit einer alten Nummer kommt 409 `sharing_stopped`. So ist egal, wie lange eine Anfrage unterwegs war.
 - **`/functions/v1/connect`:** verbindet eine KI, ändert ihre Rechte, trennt sie. Ablauf unten.
@@ -110,15 +110,17 @@ deno task stand                 # läuft in der CI: dasselbe, und dass eine Abwe
 
 Die Nummer allein genügt nicht, sie blieb schon einmal bei verschiedenem Inhalt gleich. Deshalb vergleicht `stand` den Inhalt, und `unit/ki_test.ts` („App: …“) schickt Antworten, wie die App sie baut, durch die echte Prüfung.
 
-Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „4.4“, für Apps mit Vertrag 1 „1.4“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
+Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „5.5“, für Apps mit Vertrag 1 „1.5“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
 
 Bereiche haben eine eigene Nummer (`schema`): 1 bei Vertrag 1 und 2, 2 ab Vertrag 3. Angenommen wird jede, die ein gehaltener Vertrag kennt. Der Server muss eine neue Nummer kennen, bevor die App sie benutzt, sonst antwortet er 400.
 
-Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Eine neue Sperre beendet sofort jedes laufende Gespräch, in dem der Eintrag vorkommt. Apps mit älterer Fassung scheitern dann auch in neuen Gesprächen, solange sie ihn senden. Verschwindet eine Fassung (mehr als vier), können Gespräche aus ihrer Zeit nicht weitergehen.
+Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Eine neue Sperre beendet sofort jedes laufende Gespräch, in dem der Eintrag vorkommt. Apps mit älterer Fassung scheitern dann auch in neuen Gesprächen, solange sie ihn senden. Verschwindet eine Fassung (mehr als fünf), können Gespräche aus ihrer Zeit nicht weitergehen.
 
 `assistant_note` (ab Vertrag 4) ist ein Satz nur für den Assistenten in der App, der Server hängt ihn dort an die Beschreibung des Werkzeugs an. Eine verbundene KI bekommt von einem Werkzeug nur, was `toolOf` in `mcp.ts` aufzählt. Bringt ein Vertrag ein Feld mit, das der Server nicht kennt, wird ein Test rot: Dann ist zu entscheiden, wer es lesen darf.
 
-`show_chart`, `remember` und `forget` (ab Vertrag 2) hat nur der Assistent in der App. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
+`show_chart`, `remember` und `forget` (ab Vertrag 2) und die Check-ins (`get_check_ins`, `save_check_in`, `delete_check_in`, ab Vertrag 5) hat nur der Assistent in der App. Ein Check-in ist für den Server ein gewöhnliches `chat`: Vor der Aufgabe steht ein Block „[Check-in: …]“. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
+
+`kind: cards` (ab Vertrag 5) hat genau die Felder `kind`, `contract` und `messages`, mit einer Nachricht aus einem Text: der Kurzfassung als JSON. Sie muss Feld für Feld zu `brief` in `karten.json` passen, weitergeschickt wird sie neu geschrieben. Haiku antwortet nach `answer`, in einem Stück wie bei der Mahlzeit. Die Grenzen in `limits` und jede Zahl prüft die App.
 
 ## Testen
 
@@ -137,7 +139,16 @@ Kein Test ruft die echte KI auf. Anthropic spielt [tests/nachgestellt/anthropic.
 
 ## Betreiben
 
-Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`) und `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas` und `delete from changes`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests. Veröffentlichen mit `supabase functions deploy --use-docker`: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
+Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`) und `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas` und `delete from changes`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests.
+
+Veröffentlicht wird mit `supabase functions deploy --use-api` (CLI 3.8.0, ohne Docker). Am 25.12.2026 gingen so alle fünf Functions, samt der Regeln in `ai/prompts/*.md`. Die [Anleitung](https://supabase.com/docs/guides/functions/limits) sagt dagegen, dass solche Dateien damit nicht mitkommen. Deshalb danach jedes Mal `POST /functions/v1/ai` ohne Token aufrufen: 401 `unauthorized` ist richtig. Kommt 5xx, `ai` mit `--use-docker` neu veröffentlichen. Zur Größe: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
+
+Zwei Fallen am echten Projekt:
+
+- **Nie `supabase config push`.** [config.toml](supabase/config.toml) beschreibt den lokalen Stapel: Der Befehl würde `site_url` auf `127.0.0.1` setzen und den OAuth-Server samt offener Anmeldung einschalten.
+- `supabase db push` und `functions deploy` brauchen die Datei aus `signing_keys_path`, die es nur lokal gibt. Beide in einer Wegwerf-Kopie des Repos ausführen, in der diese Zeile fehlt.
+
+Im kostenlosen Tarif kann Supabase ein Projekt nach 7 Tagen mit wenig Aktivität [anhalten](https://supabase.com/docs/guides/deployment/going-into-prod). Dann steht auch der Nachtlauf, und die Löschfristen (7, 30, 90, 180 Tage) halten nicht.
 
 Mit `SUPABASE_URL` und `SUPABASE_SECRET_KEY` in der Umgebung:
 
@@ -158,15 +169,15 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 1. Hook „Before User Created“ zeigt auf `intern.check_invite`. Anmeldung ohne Code ergibt 403 `invite_invalid`, nicht 500.
 2. Anonyme Anmeldung an, E-Mail, Telefon und alle Anbieter aus, Grenze 30 je Stunde und IP.
 3. Freigegebene Schemas: nur `public`. [rechte.sql](scripts/rechte.sql) im SQL-Editor ergibt keine Zeile.
-4. Asymmetrischer Signaturschlüssel ist aktiv, die alten Schlüssel `anon` und `service_role` sind abgeschaltet. Einmal den Schlüssel wechseln, zwischen Anlegen und Umschalten 20 Minuten warten (die Functions merken sich die Schlüssel 10 Minuten): `GET /account` geht mit einem neuen Token weiter, ohne 401.
+4. Asymmetrischer Signaturschlüssel ist aktiv, die alten Schlüssel `anon` und `service_role` sind abgeschaltet, **und** der alte HS256-Schlüssel ist widerrufen: Bis dahin gelten damit unterschriebene Token weiter ([Anleitung](https://supabase.com/docs/guides/auth/signing-keys)). Beleg: `GET /auth/v1/settings` mit dem alten `anon`-Schlüssel ergibt 401 „Legacy API keys are disabled“. Einmal den Schlüssel wechseln, zwischen Anlegen und Umschalten 20 Minuten warten (die Functions merken sich die Schlüssel 10 Minuten): `GET /account` geht mit einem neuen Token weiter, ohne 401.
 5. „Write audit logs to the database“ ist aus ([Anleitung](https://supabase.com/docs/guides/auth/audit-logs)). Danach bringt eine Anmeldung keine neue Zeile in `auth.audit_log_entries`.
 6. Realtime: öffentlicher Zugriff aus (wird nicht benutzt). Storage: kein Bucket.
 7. `GET /account` mit einem echten App-Token ergibt 200. Damit stimmt auch der Aussteller (`iss`).
 8. App mitten in einer Antwort schließen, die Zeile in `requests` steht danach auf `done`. Lokal läuft der Worker auch ohne `waitUntil` weiter, die CI beweist das also nicht.
-9. `select * from cron.job` zeigt `nachtlauf`, am Tag danach steht in `cron.job_run_details` ein Erfolg.
+9. `select * from cron.job` zeigt `nachtlauf`, am Tag danach steht in `cron.job_run_details` ein Erfolg. Der beweist nur, dass der Lauf durchkam: Scheitert ein einzelner Schritt, steht das allein im Postgres-Protokoll. Dort nach `nachtlauf` suchen, erwartet ist keine Zeile.
 10. Preise in `intern.prices` und `intern.long_prices` gegen die [Preisliste](https://platform.claude.com/docs/en/about-claude/pricing) lesen.
 
-11. Alle Functions lassen sich veröffentlichen, und `ai` findet `chat.md`: Eine Frage wird beantwortet.
+11. Alle Functions lassen sich veröffentlichen, und `ai` findet `chat.md`: Aufruf ohne Token ergibt 401, eine Frage wird beantwortet.
 12. In der Claude Console ist eine eigene Monatsgrenze gesetzt. Ihr Fehler hat keinen Code, der Server erkennt ihn am Text der Anleitung ([anthropic.ts](supabase/functions/_shared/anthropic.ts)).
 13. Nach dem ersten `GET /account` steht in `accounts.anthropic_profile` eine Kennung. Laut [Anleitung](https://platform.claude.com/docs/en/manage-claude/user-profiles/attribute-requests) braucht das Anlegen einen Zugang über Workload Identity Federation oder OAuth mit `workspace:developer`. Mit einem gewöhnlichen API-Schlüssel bleibt das Feld vielleicht leer: Der Assistent geht dann trotzdem, und Anthropic kann ein Konto nur noch an der zufälligen Kennung in `metadata.user_id` unterscheiden.
 14. Mit echtem Schlüssel, nur mit Zustimmung des Betreibers und unter 1 $: 5 Fragen, 1 Foto, 1 Plan. Zeit bis zum ersten Zeichen, längste Antwort, Treffer im Zwischenspeicher und Kosten hier eintragen.
@@ -183,4 +194,4 @@ Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Met
 
 ## Was noch fehlt
 
-Verlauf, Check-ins, Kalender und Recherche (S5 bis S8). `search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` kommt mit dem echten Projekt.
+Kalender und Recherche (S7, S8). `search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` fehlt noch, bisher geschieht es von Hand.

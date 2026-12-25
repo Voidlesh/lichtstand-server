@@ -6,6 +6,9 @@ import { log } from "./log.ts";
 /** Auswahl der App → Modell. Welche Stufe was darf und was es kostet, steht in SQL. */
 export const MODELS = { standard: "claude-sonnet-5-6", thorough: "claude-opus-5-6" } as const;
 
+/** Für Karten, in der App nicht wählbar. */
+export const CARDS_MODEL = "claude-haiku-5-5";
+
 /**
  * `ANTHROPIC_BASE_URL` gibt es nur in Tests. Keine stillen Wiederholungen: Jeder Aufruf kann Geld kosten,
  * und ein wiederholtes Anlegen erzeugt ein zweites Profil. `logLevel` aus, sonst schreibt das Paket selbst.

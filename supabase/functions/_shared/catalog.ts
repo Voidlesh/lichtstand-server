@@ -42,6 +42,8 @@ export interface Contract {
     };
   };
   mahlzeit: Record<string, unknown>;
+  /** Ab Vertrag 5. `limits` prüft die App, das Schema der KI kennt keine Längen. */
+  karten?: { brief: Schema; answer: Record<string, unknown> };
 }
 
 /** Kennt der Server nur neuere Fassungen, muss die App aktualisiert werden. */

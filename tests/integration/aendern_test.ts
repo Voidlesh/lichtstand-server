@@ -31,8 +31,11 @@ const WEEK = { from: "2026-06-11", to: "2026-06-17" };
 const { calls } = shifted(JSON.parse(
   Deno.readTextFileSync(new URL(`../../vertrag/${CONTRACT}/beispiele/aufrufe.json`, import.meta.url)),
 )) as { calls: { name: string; input: Json; valid: boolean }[] };
-/** Diagramm und Gedächtnis hat nur der Assistent in der App. */
-const ONLY_ASSISTANT = ["show_chart", "remember", "forget"];
+/** Diagramm, Gedächtnis und Check-ins hat nur der Assistent in der App. */
+const ONLY_ASSISTANT = [
+  ...["show_chart", "remember", "forget"],
+  ...["get_check_ins", "save_check_in", "delete_check_in"],
+];
 const isWrite = (name: string) => !/^(get|search)_/.test(name) && !ONLY_ASSISTANT.includes(name);
 
 function expect({ status, body }: Reply, code: number, name: string | null, what = ""): void {
@@ -118,10 +121,10 @@ test("Hinweise an die KI: was überschreibt, was sich wiederholen lässt, und da
   }
 });
 
-test("Diagramm und Gedächtnis erreicht die eigene KI auch mit allen Rechten nicht", async () => {
+test("Diagramm, Gedächtnis und Check-ins erreicht die eigene KI auch mit allen Rechten nicht", async () => {
   const { app, token } = await ready();
   const own = calls.filter(({ name, valid }) => valid && ONLY_ASSISTANT.includes(name));
-  assertEquals(new Set(own.map(({ name }) => name)).size, 3);
+  assertEquals(new Set(own.map(({ name }) => name)).size, ONLY_ASSISTANT.length);
   for (const { name, input } of own) assert((await callTool(token, name, input)).isError, name);
   assertEquals(await app.changes(), []);
 });

@@ -1,20 +1,20 @@
 // Liest und prüft, was die App schickt. Was hier durchgeht, wird unverändert weitergereicht.
 import type Anthropic from "@anthropic-ai/sdk";
 import { CONTRACTS } from "../../../vertrag/fassungen.ts";
-import { MODELS } from "../_shared/anthropic.ts";
+import { CARDS_MODEL, MODELS } from "../_shared/anthropic.ts";
 import { fields, type Json, readJson, reject, text } from "../_shared/body.ts";
 import { assistantTools, type Contract, contractOf } from "../_shared/catalog.ts";
 import { ApiError } from "../_shared/http.ts";
 import { isPhoto } from "./photo.ts";
 import { isPersona, type Persona, PROMPT_NUMBER } from "./prompts.ts";
-import { isAllowedContext, isAllowedResult } from "./results.ts";
+import { briefOf, isAllowedContext, isAllowedResult } from "./results.ts";
 
 const MAX_BYTES = 6_000_000;
 const MAX_MESSAGES = 160;
 const MAX_IMAGES = 3;
 
 export interface Question {
-  kind: "chat" | "meal";
+  kind: "chat" | "meal" | "cards";
   model: string;
   contract: Contract;
   revision: string;
@@ -35,11 +35,17 @@ export async function readQuestion(req: Request): Promise<Question> {
 }
 
 export function checkQuestion(value: unknown, held: Record<number, Contract> = CONTRACTS): Question {
-  const body = fields(value, ["kind", "contract", "messages"], ["revision", "model", "persona"]);
-  if (body.kind !== "chat" && body.kind !== "meal") reject();
+  const isCards = (value as Json | null)?.kind === "cards";
+  const body = fields(
+    value,
+    ["kind", "contract", "messages"],
+    isCards ? [] : ["revision", "model", "persona"],
+  );
+  if (body.kind !== "chat" && body.kind !== "meal" && !isCards) reject();
   if (!Number.isInteger(body.contract)) reject();
   const contract = contractOf(body.contract as number, held);
   const revision = `${body.contract}.${PROMPT_NUMBER}`;
+  if (isCards) return cards(body.messages, contract, revision);
   if (body.revision !== undefined) {
     if (!/^[0-9]{1,6}\.[0-9]{1,6}$/.test(text(body.revision))) reject();
     if (body.revision !== revision) throw new ApiError("revision_changed", { revision });
@@ -78,7 +84,7 @@ export function checkQuestion(value: unknown, held: Record<number, Contract> = C
   const lastAnswer = roles.lastIndexOf("assistant");
   const imageBytes = images.reduce((sum, { length }) => sum + length, 0);
   return {
-    kind: body.kind,
+    kind: body.kind as "chat" | "meal",
     contract,
     revision,
     model: body.kind === "meal" ? MODELS.standard : chosenModel(body.model),
@@ -86,6 +92,21 @@ export function checkQuestion(value: unknown, held: Record<number, Contract> = C
     messages: messages as Anthropic.MessageParam[],
     newImages: images.filter(({ message }) => message > lastAnswer).length,
     textBytes: new TextEncoder().encode(JSON.stringify(messages)).length - imageBytes,
+  };
+}
+
+/** Genau eine Nachricht mit genau einem Text, der Kurzfassung. Weiter geht, was geprüft ist, nicht der Text der App. */
+function cards(messages: unknown, contract: Contract, revision: string): Question {
+  const [message, ...more] = list(messages);
+  const { role, content } = fields(message, ["role", "content"]);
+  const [block, ...others] = list(content);
+  const { type, text: brief } = fields(block, ["type", "text"]);
+  if (more.length > 0 || role !== "user" || others.length > 0 || type !== "text") reject();
+  const checked = briefOf(text(brief), contract) ?? reject();
+  return {
+    ...{ kind: "cards", model: CARDS_MODEL, persona: "calm", newImages: 0, contract, revision },
+    messages: [{ role: "user", content: [{ type: "text", text: checked }] }],
+    textBytes: new TextEncoder().encode(checked).length,
   };
 }
 

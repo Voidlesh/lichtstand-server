@@ -104,9 +104,15 @@ const PROPOSED =
 Deno.test("Beschreibungen: Der Satz zu shown_to_user steht beim Assistenten genau einmal", () => {
   const described = (number: number) =>
     Object.fromEntries(assistantTools(HELD[number]!).map(({ name, description }) => [name, description!]));
-  for (const number of [3, 4]) {
+  const first = ["log_drink", "set_journal_entry", "log_workout", "forget"];
+  const waiting: Record<number, string[]> = {
+    3: first,
+    4: first,
+    5: [...first, "save_routine", "undo_change", "save_check_in", "delete_check_in"],
+  };
+  for (const number of [3, 4, 5]) {
     for (const [name, text] of Object.entries(described(number))) {
-      const expected = ["log_drink", "set_journal_entry", "log_workout", "forget"].includes(name) ? 2 : 1;
+      const expected = waiting[number]!.includes(name) ? 2 : 1;
       assertEquals(text.split(PROPOSED).length, expected, `${number} ${name}`);
     }
   }
@@ -122,7 +128,7 @@ Deno.test("Beschreibungen: Der Satz zu shown_to_user steht beim Assistenten gena
 
 Deno.test("Beschreibungen: Eine verbundene KI liest nichts, was nur für den Assistenten gilt", () => {
   const open = toolsFor({ areas: ALL, write_areas: ALL }, contract);
-  assertEquals(open.filter(({ assistant_note }) => assistant_note).length, 3);
+  assertEquals(open.filter(({ assistant_note }) => assistant_note).length, 8);
   for (const action of open) {
     const tool = JSON.stringify(toolOf(action));
     assertFalse(tool.includes("shown_to_user"), action.id);
@@ -347,8 +353,14 @@ Deno.test("Grenzen: Einheiten und Länge eines Plans wie im Vertrag", () => {
 });
 
 Deno.test("Grenzen: Jeder gültige Aufruf des Vertrags geht an seinem Tag durch", () => {
+  // Was nur der Assistent hat, prüft allein das iPhone.
+  const own = new Set(
+    contract.aktionen.actions.filter(({ channels }) => channels.includes("mcp")).map(({ id }) => id),
+  );
   for (const { name, input, valid } of calls) {
-    if (valid) assertEquals(problem(input, name, Date.UTC(2026, 5, 17, 19)), null, JSON.stringify(input));
+    if (valid && own.has(name)) {
+      assertEquals(problem(input, name, Date.UTC(2026, 5, 17, 19)), null, JSON.stringify(input));
+    }
   }
 });
 

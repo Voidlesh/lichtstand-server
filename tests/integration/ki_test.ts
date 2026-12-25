@@ -2,6 +2,7 @@
 //
 // USAGE bei Sonnet:  2 100 × 2 + 1 000 × 2,50 + 5 000 × 0,10 + 88 × 10 = 4 200 + 2 500 + 500 + 880 = 8 080
 // USAGE bei Opus:    2 100 × 4 + 1 000 × 5    + 5 000 × 0,20 + 88 × 20 = 8 400 + 5 000 + 1 000 + 1 760 = 16 160
+// USAGE bei Haiku:   2 100 × 0,10 + 1 000 × 0,125 + 5 000 × 0,01 + 88 × 0,50 = 210 + 125 + 50 + 44 = 429
 // Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
 import { assert, assertEquals, assertFalse, assertMatch, assertNotEquals } from "@std/assert";
 import { assistantTools, newestContract } from "../../supabase/functions/_shared/catalog.ts";
@@ -12,6 +13,7 @@ import { callFunction, newSession, setSwitch, spendTotal, sql, test, until } fro
 import {
   ask,
   assistantMessage,
+  cards,
   chat,
   CONTRACT,
   image,
@@ -27,6 +29,7 @@ const revisionOf = (contract: number) => `${contract}.${PROMPT_NUMBER}`;
 const REVISION = revisionOf(CONTRACT);
 const SONNET_COST = 8_080;
 const OPUS_COST = 16_160;
+const HAIKU_COST = 429;
 const ABORT_COST = 67_200;
 const RESERVED = 300_000;
 
@@ -118,7 +121,7 @@ testAi("Jeder Beispielstrom des Vertrags kommt so an, wie er dort steht", async 
     return [...Deno.readDirSync(folder)].filter(({ name }) => name.endsWith(".sse"))
       .map(({ name }) => ({ contract, name, url: new URL(name, folder) }));
   });
-  assertEquals(streams.length, 10 + 13 + 13 + 13);
+  assertEquals(streams.length, 10 + 4 * 13);
   // Ohne das, was erst unser Server dazugibt. Diese beiden enden, ohne dass Anthropic etwas dafür sendet.
   for (const { contract, name, url } of streams.filter(({ name }) => !/zeitlimit|abgerissen/.test(name))) {
     const { token } = await newSession();
@@ -647,6 +650,42 @@ testAi("Mahlzeit passt nicht zum Schema: einmal still wiederholt, beide gebucht"
   anthropic.replies = [bad, { content: [text("halb")], then: "end" }];
   assertEquals((await ask(cut.token, meal())).last, { type: "error", code: "unavailable" });
   await booked(["done", 2 * SONNET_COST], ["done", 2 * SONNET_COST], ["done", 55_280]);
+});
+
+testAi("Karten: Haiku mit Schema, ohne Werkzeuge, Antwort in einem Stück", async (anthropic) => {
+  const { token } = await newSession();
+  const folder = new URL(`../../vertrag/${CONTRACT}/`, import.meta.url);
+  const set = await Deno.readTextFile(new URL("beispiele/karten-antwort.json", folder));
+  anthropic.replies = [{ content: [{ type: "thinking", thinking: "" }, text(set)] }];
+  const answer = await ask(token, cards());
+  const { body } = anthropic.calls[0]!;
+  assertEquals([body.model, body.max_tokens, body.output_config.effort, body.tools], [
+    "claude-haiku-5-5",
+    3000,
+    "low",
+    undefined,
+  ]);
+  const { answer: schema } = JSON.parse(await Deno.readTextFile(new URL("karten.json", folder)));
+  assertEquals(body.output_config.format, { type: "json_schema", schema });
+  assertEquals(body.messages, cards().messages);
+  assertEquals(assistantMessage(answer).content[1].text, set);
+  assertEquals(answer.last.type, "done");
+  await booked(["done", HAIKU_COST]);
+
+  const strange = JSON.parse(cards().messages[0].content[0].text);
+  strange.areas.sleep.cycle_day = 3;
+  const refused = await ask(token, cards([{ type: "text", text: JSON.stringify(strange) }]));
+  assertEquals([refused.status, refused.last.code], [400, "invalid_request"]);
+  assertEquals(anthropic.calls.length, 1);
+});
+
+testAi("Karten passen nicht zum Schema: einmal still wiederholt, beide gebucht", async (anthropic) => {
+  const { token } = await newSession();
+  anthropic.replies = [{ content: [text("GEHEIM-verworfen")], stop: "schema_enforcement_failed" }];
+  const answer = await ask(token, cards());
+  assertEquals([answer.last.type, assistantMessage(answer).content[0].text], ["done", "Gut."]);
+  assertFalse(answer.text.includes("GEHEIM-verworfen"));
+  await booked(["done", 2 * HAIKU_COST]);
 });
 
 testAi("Zwei Konten gleichzeitig, Platz für eine Reservierung: genau ein Aufruf", async (anthropic) => {

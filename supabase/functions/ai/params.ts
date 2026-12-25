@@ -2,18 +2,19 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { assistantTools } from "../_shared/catalog.ts";
 import type { Attribution } from "../_shared/profile.ts";
-import { chatSystem, mealSystem } from "./prompts.ts";
+import { cardsSystem, chatSystem, mealSystem } from "./prompts.ts";
 import type { Question } from "./question.ts";
 
 export type CallParams = Omit<Anthropic.MessageCreateParamsNonStreaming, "stream">;
 
 /**
  * `maxInput` in Token. Unterhalb von `countFromBytes` ist die Grenze sicher eingehalten: Kein Token ist kürzer
- * als ein Byte, dazu kommen höchstens rund 18 000 Token für Regeln, Werkzeuge und Fotos (Mahlzeit: 4 000).
+ * als ein Byte, dazu kommen höchstens rund 18 000 Token für Regeln, Werkzeuge und Fotos (Mahlzeit und Karten: 4 000).
  */
 export const LIMITS = {
   chat: { countFromBytes: 60_000, maxInput: 80_000 },
   meal: { countFromBytes: 4_000, maxInput: 8_000 },
+  cards: { countFromBytes: 16_000, maxInput: 20_000 },
 } as const;
 
 export function callParams(question: Question, { profile, pseudonym }: Attribution): CallParams {
@@ -29,6 +30,16 @@ export function callParams(question: Question, { profile, pseudonym }: Attributi
       system: mealSystem(),
       messages: question.messages,
       output_config: { effort: "low", format: { type: "json_schema", schema: contract.mahlzeit } },
+      ...attribution,
+    };
+  }
+  if (question.kind === "cards") {
+    return {
+      model,
+      max_tokens: 3_000,
+      system: cardsSystem(),
+      messages: question.messages,
+      output_config: { effort: "low", format: { type: "json_schema", schema: contract.karten!.answer } },
       ...attribution,
     };
   }

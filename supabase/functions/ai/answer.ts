@@ -151,9 +151,9 @@ class Running {
     let error: ApiError | undefined;
     write(": start\n\n");
     try {
-      end = kind === "meal"
-        ? await this.#meal(first, send, () => write(": ping\n\n"))
-        : await this.#relay(first, send);
+      end = kind === "chat"
+        ? await this.#relay(first, send)
+        : await this.#whole(first, send, () => write(": ping\n\n"));
     } catch (caught) {
       if (this.#hungUp) end = "hung_up";
       else error = this.asError(caught);
@@ -212,7 +212,7 @@ class Running {
    * Hält die Antwort zurück, bis feststeht, dass sie zum Schema passt. Sonst wird einmal still wiederholt.
    * Beide Aufrufe zusammen passen in die Reservierung.
    */
-  async #meal(first: Response, send: (event: Event) => void, ping: () => void): Promise<AnswerEnd> {
+  async #whole(first: Response, send: (event: Event) => void, ping: () => void): Promise<AnswerEnd> {
     for (const next of [() => Promise.resolve(first), () => this.call()]) {
       const events: Event[] = [];
       const end = await this.#relay(await next(), (event) => {
