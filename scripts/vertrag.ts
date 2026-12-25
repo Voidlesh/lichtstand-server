@@ -1,12 +1,12 @@
 // Holt den Vertrag mit der App aus deren Repo oder vergleicht die Kopie damit.
-//   deno task vertrag <Commit>     holt Vertrag/ nach vertrag/<Nummer>/, behält die letzten fünf Nummern
+//   deno task vertrag <Commit>     holt Vertrag/ nach vertrag/<Nummer>/, behält die letzten sechs Nummern
 //   deno task vertrag --pruefen    vergleicht jede Kopie mit ihrem Commit und mit main der App
 import { fail, print } from "./_werkzeug.ts";
 
 const REPO = "https://github.com/voidorga/lichtstand-app.git";
 const ROOT = new URL("../vertrag/", import.meta.url);
 /** Auf main der App liegt noch eine ältere Nummer, die neueren kommen dort nach und nach an. */
-const KEEP = 5;
+const KEEP = 6;
 
 type Files = Map<string, string>;
 
