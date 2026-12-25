@@ -501,8 +501,8 @@ Deno.test("Kennungen: nur die Formen des Vertrags, illness und pain nie", () => 
   ) refused(bad[0], bad[1]);
 });
 
-Deno.test("Nur vorgeschlagen: Auch Getränk, Journal, Training und Vergessen dürfen auf die Person warten", () => {
-  for (const action of ["log_drink", "set_journal_entry", "log_workout", "forget"]) {
+Deno.test("Nur vorgeschlagen: Auch Getränk, Journal, Training, Rücknahme und Vergessen dürfen warten", () => {
+  for (const action of ["log_drink", "set_journal_entry", "log_workout", "undo_change", "forget"]) {
     assert(passes(action, { state: "shown_to_user" }), action);
     assert(passes(action, { summary: "Eingetragen", change_id: "0a1b2c3d" }), action);
     refused(action, { state: "applied" });
