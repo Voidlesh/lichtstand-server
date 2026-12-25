@@ -24,7 +24,6 @@ import {
   say,
   send,
   testAi,
-  WITH_CARDS,
 } from "./_ki.ts";
 
 const revisionOf = (contract: number) => `${contract}.${PROMPT_NUMBER}`;
@@ -658,7 +657,7 @@ testAi("Mahlzeit passt nicht zum Schema: einmal still wiederholt, beide gebucht"
 
 testAi("Karten: Haiku mit Schema, ohne Werkzeuge, Antwort in einem Stück", async (anthropic) => {
   const { token } = await newSession();
-  const folder = new URL(`../../vertrag/${WITH_CARDS}/`, import.meta.url);
+  const folder = new URL(`../../vertrag/${CONTRACT}/`, import.meta.url);
   const set = await Deno.readTextFile(new URL("beispiele/karten-antwort.json", folder));
   anthropic.replies = [{ content: [{ type: "thinking", thinking: "" }, text(set)] }];
   const answer = await ask(token, cards());

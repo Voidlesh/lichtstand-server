@@ -106,28 +106,28 @@ Was die App dabei beachten muss:
 Werkzeuge, Schema der Mahlzeit und Beispiele kommen aus `Vertrag/` im [App-Repo](https://github.com/voidorga/lichtstand-app) und werden hier nie von Hand geändert:
 
 ```bash
-deno task vertrag <Commit>      # holt die Kopie nach vertrag/<Nummer>/, behält die letzten sieben Nummern
+deno task vertrag <Commit>      # holt die Kopie nach vertrag/<Nummer>/, behält die letzten drei Nummern
 deno task vertrag --pruefen     # Kopie gleich wie im Commit aus vertrag/STAND und wie auf main der App
 deno task stand                 # läuft in der CI: dasselbe, und dass eine Abweichung wirklich auffällt
 ```
 
 Die Nummer allein genügt nicht, sie blieb schon einmal bei verschiedenem Inhalt gleich. Deshalb vergleicht `stand` den Inhalt, und `unit/ki_test.ts` („App: …“) schickt Antworten, wie die App sie baut, durch die echte Prüfung.
 
-Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „7.6“, für Apps mit Vertrag 1 „1.6“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
+Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „8.6“, für Apps mit Vertrag 1 „1.6“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
 
-Bereiche haben eine eigene Nummer (`schema`): 1 bei Vertrag 1 und 2, 2 ab Vertrag 3. Angenommen wird jede, die ein gehaltener Vertrag kennt. Der Server muss eine neue Nummer kennen, bevor die App sie benutzt, sonst antwortet er 400.
+Bereiche haben eine eigene Nummer (`schema`): 1 bei Vertrag 1, 2 bei Vertrag 8. Angenommen wird jede, die ein gehaltener Vertrag kennt. Der Server muss eine neue Nummer kennen, bevor die App sie benutzt, sonst antwortet er 400.
 
-Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Eine neue Sperre beendet sofort jedes laufende Gespräch, in dem der Eintrag vorkommt. Apps mit älterer Fassung scheitern dann auch in neuen Gesprächen, solange sie ihn senden. Verschwindet eine Fassung (mehr als sieben), können Gespräche aus ihrer Zeit nicht weitergehen.
+Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Eine neue Sperre beendet sofort jedes laufende Gespräch, in dem der Eintrag vorkommt. Apps mit älterer Fassung scheitern dann auch in neuen Gesprächen, solange sie ihn senden. Verschwindet eine Fassung (mehr als drei), können Gespräche aus ihrer Zeit nicht weitergehen.
 
-`assistant_note` (ab Vertrag 4) ist ein Satz nur für den Assistenten in der App, der Server hängt ihn dort an die Beschreibung des Werkzeugs an. Eine verbundene KI bekommt von einem Werkzeug nur, was `toolOf` in `mcp.ts` aufzählt. Bringt ein Vertrag ein Feld mit, das der Server nicht kennt, wird ein Test rot: Dann ist zu entscheiden, wer es lesen darf.
+`assistant_note` (ab Vertrag 8) ist ein Satz nur für den Assistenten in der App, der Server hängt ihn dort an die Beschreibung des Werkzeugs an. Eine verbundene KI bekommt von einem Werkzeug nur, was `toolOf` in `mcp.ts` aufzählt. Bringt ein Vertrag ein Feld mit, das der Server nicht kennt, wird ein Test rot: Dann ist zu entscheiden, wer es lesen darf.
 
-`show_chart`, `remember` und `forget` (ab Vertrag 2) und die Check-ins (`get_check_ins`, `save_check_in`, `delete_check_in`, ab Vertrag 5) hat nur der Assistent in der App. Ein Check-in ist für den Server ein gewöhnliches `chat`: Vor der Aufgabe steht ein Block „[Check-in: …]“.
+`show_chart`, `remember`, `forget` und die Check-ins (`get_check_ins`, `save_check_in`, `delete_check_in`) hat nur der Assistent in der App. Ein Check-in ist für den Server ein gewöhnliches `chat`: Vor der Aufgabe steht ein Block „[Check-in: …]“.
 
-`get_calendar` (ab Vertrag 6) hat ebenfalls nur der Assistent. Ein Termin besteht aus Tag, Uhrzeit und Titel, jedes andere Feld (Ort, Teilnehmer, Notiz) lehnt der Server ab. Die App speichert Termine nicht mit dem Gespräch: Beim Weiterführen steht an ihrer Stelle `conflict` mit der Bitte, neu zu lesen. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
+`get_calendar` (ab Vertrag 8) hat ebenfalls nur der Assistent. Ein Termin besteht aus Tag, Uhrzeit und Titel, jedes andere Feld (Ort, Teilnehmer, Notiz) lehnt der Server ab. Die App speichert Termine nicht mit dem Gespräch: Beim Weiterführen steht an ihrer Stelle `conflict` mit der Bitte, neu zu lesen. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
 
-`kind: cards` (ab Vertrag 5) hat genau die Felder `kind`, `contract` und `messages`, mit einer Nachricht aus einem Text: der Kurzfassung als JSON. Sie muss Feld für Feld zu `brief` in `karten.json` passen, weitergeschickt wird sie neu geschrieben. Haiku antwortet nach `answer`, in einem Stück wie bei der Mahlzeit. Die Grenzen in `limits` und jede Zahl prüft die App.
+`kind: cards` (ab Vertrag 8) hat genau die Felder `kind`, `contract` und `messages`, mit einer Nachricht aus einem Text: der Kurzfassung als JSON. Sie muss Feld für Feld zu `brief` in `karten.json` passen, weitergeschickt wird sie neu geschrieben. Haiku antwortet nach `answer`, in einem Stück wie bei der Mahlzeit. Die Grenzen in `limits` und jede Zahl prüft die App.
 
-`kind: research` (ab Vertrag 7) hat genau die Felder `kind`, `contract` und `question`. `suggest_research` zeigt im Gespräch nur eine Karte, gesucht wird erst, wenn die Person sie abschickt. An Claude gehen dann nur [research.md](supabase/functions/ai/prompts/research.md) und diese Frage: kein Verlauf, keine Werte, keine Aktionen, kein Gedächtnis.
+`kind: research` (ab Vertrag 8) hat genau die Felder `kind`, `contract` und `question`. `suggest_research` zeigt im Gespräch nur eine Karte, gesucht wird erst, wenn die Person sie abschickt. An Claude gehen dann nur [research.md](supabase/functions/ai/prompts/research.md) und diese Frage: kein Verlauf, keine Werte, keine Aktionen, kein Gedächtnis.
 
 - Claude sucht höchstens dreimal (`web_search_20250305`). Macht es eine Pause (`pause_turn`), geht es einmal weiter.
 - Die Antwort kommt als ein einziges Ereignis `lichtstand` mit `answer`, ohne Fassung. Bis dahin hält alle 10 s ein `: ping` die Verbindung offen.
@@ -135,7 +135,7 @@ Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Num
 - Der Schalter `research` steht nach der Migration immer auf `off`, auch wenn er vorher an war. Dann kommt 503 `research_off`, bevor etwas gebucht oder gesendet ist.
 - Die Reservierung von 0,40 $ deckt drei Suchen und zwei volle Aufrufe, solange die Treffer einer Suche höchstens 16 000 Token lang sind. Diese Länge ist angenommen, die Anleitung nennt keine (Handprüfung 23).
 
-Vertrag 5, 6 und 7 entstanden nebeneinander und haben je nur ihr Neues.
+Die Nummern 2 bis 7 waren Zwischenstände und wurden nie ausgeliefert. Der Server kennt nur 1 und 8.
 
 ## Testen
 

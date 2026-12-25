@@ -23,7 +23,7 @@ import { captured } from "./_protokoll.ts";
 type Json = any;
 
 const HELD: Record<number, Contract> = CONTRACTS;
-const NUMBER = Math.max(...Object.keys(HELD).map(Number).filter((number) => HELD[number]!.aktionen.research));
+const NUMBER = Math.max(...Object.keys(HELD).map(Number));
 const FORM = HELD[NUMBER]!.aktionen.research!.answer;
 const QUESTION = "GEHEIM-frage: Hilft Magnesium beim Einschlafen?";
 const asked = (change: Json = {}) => ({ kind: "research", contract: NUMBER, question: QUESTION, ...change });
@@ -390,8 +390,7 @@ Deno.test("Recherche: Nach der Migration aus, und die Reservierung deckt drei Su
 });
 
 Deno.test("Karten: Die Reservierung deckt zwei Aufrufe mit größter Eingabe und Ausgabe", () => {
-  const withCards = Math.max(...Object.keys(HELD).map(Number).filter((number) => HELD[number]!.karten));
-  const file = new URL(`../../vertrag/${withCards}/beispiele/anfrage-karten.json`, import.meta.url);
+  const file = new URL(`../../vertrag/${NUMBER}/beispiele/anfrage-karten.json`, import.meta.url);
   const question = checkQuestion(JSON.parse(Deno.readTextFileSync(file)));
   const { model, max_tokens } = callParams(question, { profile: null, pseudonym: "x" });
   const reserved = number(sql("0009_recherche"), /set microusd = (\d+) where kind = 'cards'/);
