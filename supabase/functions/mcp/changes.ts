@@ -16,11 +16,8 @@ const NOTES: Record<string, string> = {
   expired: "Verfallen: Das iPhone hat es 7 Tage lang nicht übernommen.",
   undone: "Wurde wieder zurückgenommen.",
 };
-/** Solange es wartet, je nach `confirmation` im Vertrag. */
-const WAITING: Record<string, string> = {
-  none: "Noch ist nichts geändert. Lichtstand versucht es, sobald es auf dem iPhone läuft.",
-  always: "Noch ist nichts geändert. Sobald Lichtstand auf dem iPhone läuft, fragt es die Person.",
-};
+const NEVER_ASKS = "Noch ist nichts geändert. Lichtstand versucht es, sobald es auf dem iPhone läuft.";
+/** Auch bei `always`: Ob die Person die Nachfrage abgeschaltet hat, weiß nur das iPhone. */
 const MAY_ASK =
   "Noch ist nichts geändert. Es geht weiter, sobald Lichtstand auf dem iPhone läuft. Wenn nötig, fragt es dort die Person.";
 
@@ -55,10 +52,10 @@ const REFUSALS: Record<string, string> = {
     "Bitte zuerst in Lichtstand aufräumen oder eigene mit undo_change zurückziehen.",
 };
 
-/** Stand, wie ihn die KI sieht. */
-function shown(state: string, reason: string | null, confirmation: string): Json {
+/** Stand, wie ihn die KI sieht. `confirmation` steht im Vertrag. */
+export function shown(state: string, reason: string | null, confirmation: string): Json {
   if (state === "discarded") return shown("rejected", "not_allowed", confirmation);
-  const note = state === "waiting" ? WAITING[confirmation] ?? MAY_ASK : NOTES[state]!;
+  const note = state === "waiting" ? confirmation === "none" ? NEVER_ASKS : MAY_ASK : NOTES[state]!;
   return {
     state: state === "waiting" ? "waiting_for_iphone" : state,
     ...reason && { reason },

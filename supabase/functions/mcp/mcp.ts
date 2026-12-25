@@ -79,22 +79,31 @@ export function toolsFor({ areas, write_areas }: Rights, { aktionen }: Contract)
   });
 }
 
+/** Was eine verbundene KI von einem Werkzeug sieht. Einzeln aufgezählt: Neue Felder im Vertrag gehen nie von selbst hinaus. */
+export function toolOf({ id, kind, title, summary, schema }: ContractAction) {
+  return {
+    title,
+    description: summary + (kind === "write" ? ON_IPHONE : ""),
+    schema,
+    annotations: {
+      readOnlyHint: kind === "read",
+      destructiveHint: DESTRUCTIVE.includes(id),
+      idempotentHint: kind === "read" || IDEMPOTENT.includes(id),
+      openWorldHint: false,
+    },
+  };
+}
+
 function serverFor(caller: ConnectionCaller): McpServer {
   const canWrite = caller.connection.write_areas.length > 0;
   const server = new McpServer({ name: "Lichtstand", version: "1.0.0" }, {
     instructions: INSTRUCTIONS + (canWrite ? WRITE_INSTRUCTIONS : ""),
   });
   for (const action of toolsFor(caller.connection, newestContract())) {
+    const { schema, ...shown } = toolOf(action);
     server.registerTool(action.id, {
-      title: action.title,
-      description: action.summary + (action.kind === "write" ? ON_IPHONE : ""),
-      inputSchema: fromJsonSchema<Json>(action.schema, contractValidator),
-      annotations: {
-        readOnlyHint: action.kind === "read",
-        destructiveHint: DESTRUCTIVE.includes(action.id),
-        idempotentHint: action.kind === "read" || IDEMPOTENT.includes(action.id),
-        openWorldHint: false,
-      },
+      ...shown,
+      inputSchema: fromJsonSchema<Json>(schema, contractValidator),
     }, async (args) => {
       try {
         return { content: [{ type: "text", text: await answer(caller, action, args) }] };

@@ -118,7 +118,7 @@ testAi("Jeder Beispielstrom des Vertrags kommt so an, wie er dort steht", async 
     return [...Deno.readDirSync(folder)].filter(({ name }) => name.endsWith(".sse"))
       .map(({ name }) => ({ contract, name, url: new URL(name, folder) }));
   });
-  assertEquals(streams.length, 10 + 13 + 13);
+  assertEquals(streams.length, 10 + 13 + 13 + 13);
   // Ohne das, was erst unser Server dazugibt. Diese beiden enden, ohne dass Anthropic etwas dafür sendet.
   for (const { contract, name, url } of streams.filter(({ name }) => !/zeitlimit|abgerissen/.test(name))) {
     const { token } = await newSession();

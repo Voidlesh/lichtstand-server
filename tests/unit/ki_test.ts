@@ -237,7 +237,7 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
   for (const number of NUMBERS) {
     const names = [...Deno.readDirSync(examples(number))].map(({ name }) => name)
       .filter((name) => name.startsWith("anfrage-"));
-    assertEquals(names.length, { 1: 2, 2: 6, 3: 7 }[number]);
+    assertEquals(names.length, { 1: 2, 2: 6, 3: 7, 4: 7 }[number]);
     for (const name of names) {
       const question = example(name, number);
       const { messages, contract } = checkQuestion(question);

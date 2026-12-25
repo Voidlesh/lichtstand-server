@@ -34,6 +34,8 @@
 | `connections` ändern nur SQL-Funktionen, die zuerst `accounts` sperren | kein `update`-Recht für `service_role`, `aendern_test.ts` (gleichzeitig), Gegenprobe |
 | Fehler an die KI nennen Stelle und Erwartung, nie den gesendeten Wert oder Feldnamen | `mismatch.ts`, `possible.ts`, `unit/aendern_test.ts`, Gegenprobe |
 | Alkohol und Rauchen stehen in `body` nur mit lesbarem Journal: Erlaubnisliste `MARKERS` | `unit/aendern_test.ts`, `aendern_test.ts`, Gegenprobe |
+| Eine verbundene KI sieht von einem Werkzeug nur die Felder, die `toolOf` nennt. `assistant_note` und neue Felder im Vertrag gehen nie von selbst hinaus | `mcp.ts`, `unit/aendern_test.ts` („Beschreibungen: …“), `aendern_test.ts`, Gegenprobe |
+| Ob die Person vor einer Änderung gefragt wird, weiß nur das iPhone. Der Server verspricht es nicht | `changes.ts`, `unit/aendern_test.ts` („Wartet: …“), Gegenprobe |
 | Was das iPhone beim Übertragen weggelassen hat, gilt nie als nicht gemessen oder nicht eingetragen (`is_shortened`) | `filter.ts`, `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | Hinweise an die KI schreibt der Server, `guide` der App kommt nie durch | `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | `/verbinden` behält `Cross-Origin-Opener-Policy: unsafe-none`, sonst erfährt ChatGPT nichts von der Verbindung | `tests/seite` („Als Popup“), Gegenprobe |

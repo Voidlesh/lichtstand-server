@@ -9,11 +9,13 @@ export interface ContractAction {
   kind: string;
   title: string;
   summary: string;
+  /** Gilt nur für den Assistenten in der App. Eine verbundene KI bekommt andere Antworten. */
+  assistant_note?: string;
   channels: string[];
   /** `area`: braucht den Bereich in `area`. `original_change`: den der ursprünglichen Änderung. */
   access: string;
   area?: string;
-  /** `always`: Das iPhone fragt immer. `when_replacing`, `by_change`: Es entscheidet am Inhalt. */
+  /** `none`: Das iPhone fragt nie. Sonst entscheidet es selbst, auch bei `always`: Die Person kann die Nachfrage abschalten. */
   confirmation: string;
   schema: Record<string, unknown>;
   /** Ein Aufruf muss auch zu einer dieser Formen passen, wenn ein Feld die Grenzen eines anderen bestimmt. */
@@ -71,7 +73,7 @@ export function writableAreas({ aktionen }: Contract): Set<string> {
 export function assistantTools({ aktionen }: Contract): Anthropic.Tool[] {
   return aktionen.actions.filter((action) => action.channels.includes("assistant")).map((action) => ({
     name: action.id,
-    description: action.summary,
+    description: [action.summary, action.assistant_note].filter(Boolean).join(" "),
     input_schema: action.schema as Anthropic.Tool.InputSchema,
     eager_input_streaming: true,
   }));
