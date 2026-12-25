@@ -4,7 +4,7 @@
 // USAGE bei Opus:    2 100 × 4 + 1 000 × 5    + 5 000 × 0,20 + 88 × 20 = 8 400 + 5 000 + 1 000 + 1 760 = 16 160
 // Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
 import { assert, assertEquals, assertFalse, assertMatch, assertNotEquals } from "@std/assert";
-import { assistantTools, type Contract, newestContract } from "../../supabase/functions/_shared/catalog.ts";
+import { assistantTools, newestContract } from "../../supabase/functions/_shared/catalog.ts";
 import { PROMPT_NUMBER } from "../../supabase/functions/ai/prompts.ts";
 import { CONTRACTS } from "../../vertrag/fassungen.ts";
 import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";

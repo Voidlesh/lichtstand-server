@@ -141,7 +141,7 @@ async function answer(
   if (wait > 0) throw new Refusal(`Zu viele Abfragen. Bitte in ${inWords(wait)} nochmal.`);
   if (tool === "search_exercises") return JSON.stringify({ data: search(args) });
   if (action.kind === "write") return await change(caller, action, args);
-  if (tool === "get_changes") return await ownChanges(caller, newestContract().aktionen.actions);
+  if (tool === "get_changes") return await ownChanges(caller);
   const areas = await loadAreas(admin, userId, area ? [area] : connection.areas);
   const text = read(tool, args, areas, Date.now(), {
     readsJournal: connection.areas.includes("journal"),

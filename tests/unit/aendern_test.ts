@@ -159,18 +159,26 @@ Deno.test("Beschreibungen: Ein neues Feld im Vertrag fällt auf, bevor jemand es
   }
 });
 
-Deno.test("Wartet: Der Server verspricht keine Nachfrage, die die Person abschalten kann", () => {
-  const note = (confirmation: string) => shown("waiting", null, confirmation).note as string;
-  const kinds = new Set(
-    toolsFor({ areas: ALL, write_areas: ALL }, contract).filter(({ kind }) => kind === "write")
-      .map(({ confirmation }) => confirmation),
-  );
-  assertEquals(kinds, new Set(["none", "always", "when_replacing", "by_change"]));
-  for (const kind of kinds) {
-    assertStringIncludes(note(kind), "Noch ist nichts geändert.");
-    assertEquals(note(kind).includes("Wenn nötig, fragt es dort die Person."), kind !== "none", kind);
-    assertFalse(/, fragt es die Person/.test(note(kind)), kind);
+Deno.test("Beschreibungen: „bestätigt“ steht nur, wo die Person immer gefragt wird", () => {
+  /** Vertrag 4 verspricht es noch bei diesen dreien, ab Vertrag 5 gibt es keine Ausnahme. */
+  const known = ["save_routine", "create_plan", "undo_change"];
+  const wrong = (number: number, held: Contract) =>
+    toolsFor({ areas: ALL, write_areas: ALL }, held).filter((action) =>
+      action.kind === "write" && toolOf(action).description.includes("bestätigt")
+    ).map(({ id }) => id).filter((id) => id !== "log_meal" && !(number === 4 && known.includes(id)));
+  for (const [number, held] of Object.entries(HELD)) {
+    if (Number(number) >= 4) assertEquals(wrong(Number(number), held), [], `Vertrag ${number}`);
   }
+  assertEquals(wrong(5, HELD[4]!), known, "derselbe Text fiele ab Vertrag 5 auf");
+});
+
+Deno.test("Wartet: Der Server verspricht weder, dass die Person gefragt wird, noch, dass sie es nicht wird", () => {
+  // Der ganze Wortlaut: Auch ein Zusatz fällt auf.
+  assertEquals(shown("waiting", null), {
+    state: "waiting_for_iphone",
+    note: "Noch ist nichts geändert. Es geht weiter, sobald Lichtstand auf dem iPhone läuft. " +
+      "Wenn nötig, fragt es dort die Person.",
+  });
 });
 
 Deno.test("Jeder Grund, den das iPhone melden kann, hat einen Satz, und jeder Fehler des Vertrags ist dabei", () => {

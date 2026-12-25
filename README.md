@@ -84,7 +84,7 @@ Nach drei abgelehnten Rücknahmen derselben Änderung (`rejected` mit `declined`
 
 Vor dem Annehmen prüft der Server auch, was das Schema nicht ausdrückt ([possible.ts](supabase/functions/mcp/possible.ts)): echte Tage, nichts später als übermorgen, Planbeginn an einem Montag und frühestens in der laufenden Woche, bekannte Übungen (`eigen-…` geht durch), Halteübungen mit `seconds` und alle anderen mit `reps`, Pläne mit mindestens einer Einheit und ohne fehlende oder doppelt belegte Woche, `rename` und `update` mit etwas zum Ändern, keine versteckten Zeichen in Texten. Mengen je Getränk (`variants`), Skalen im Journal (`journal_tags[].value`), „höchstens 30 Tage zurück“ und die Grenzen für Pläne (`limits`) liest er aus dem Vertrag. Weil er die Zeitzone nicht kennt, lässt er bei Tagen einen mehr zu, dort entscheidet das iPhone. Eigene Journal-Einträge (`custom-…`) prüft nur das iPhone. Fehler nennen die Stelle und was erwartet wird, nie das Gesendete.
 
-Die Antwort eines ändernden Werkzeugs (`change_id`, `state`, `note`) hat bewusst eine andere Form als `result` im Vertrag. Der gilt für den Assistenten in der App, wo die Änderung sofort geschieht.
+Die Antwort eines ändernden Werkzeugs (`change_id`, `state`, `note`) hat bewusst eine andere Form als `result` im Vertrag. Der gilt für den Assistenten in der App, wo die Änderung sofort geschieht oder als Vorschlag im Gespräch steht.
 
 Was die App dabei beachten muss:
 

@@ -1634,7 +1634,18 @@ const probes: Probe[] = [
     ...editFile(
       "mcp/changes.ts",
       "Wenn nötig, fragt es dort die Person.",
-      "Dort fragt es die Person.",
+      "Wenn nötig, fragt es dort die Person. Sie bestätigt es immer.",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Beschreibung verspricht keine Bestätigung",
+    file: "unit/aendern",
+    test: "Beschreibungen: „bestätigt“",
+    ...editFile(
+      `../../vertrag/${NEWEST}/aktionen.json`,
+      '"summary" : "Trägt Wasser',
+      '"summary" : "Die Person bestätigt es. Trägt Wasser',
       { restart: false },
     ),
   },

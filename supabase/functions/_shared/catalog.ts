@@ -15,7 +15,7 @@ export interface ContractAction {
   /** `area`: braucht den Bereich in `area`. `original_change`: den der ursprünglichen Änderung. */
   access: string;
   area?: string;
-  /** `none`: Das iPhone fragt nie. Sonst entscheidet es selbst, auch bei `always`: Die Person kann die Nachfrage abschalten. */
+  /** Was die App gewöhnlich tut. Verlass ist darauf nicht: Sie kann auch bei `none` fragen und bei `always` nicht. */
   confirmation: string;
   schema: Record<string, unknown>;
   /** Ein Aufruf muss auch zu einer dieser Formen passen, wenn ein Feld die Grenzen eines anderen bestimmt. */
