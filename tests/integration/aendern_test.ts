@@ -1,7 +1,7 @@
 // Ändern über die eigene KI: Die KI gibt einen Auftrag, das iPhone holt ihn, führt ihn aus und meldet den Stand.
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from "@std/assert";
 import { callFunction, setSwitch, sql, test } from "./_hilfe.ts";
-import type { Json } from "./_ki.ts";
+import { CONTRACT, type Json } from "./_ki.ts";
 import {
   App,
   AREAS,
@@ -29,7 +29,7 @@ const shifted = <T>(value: T): T =>
 const MOOD = shifted({ tag_id: "mood", date: "2026-06-17", value: 4 });
 const WEEK = { from: "2026-06-11", to: "2026-06-17" };
 const { calls } = shifted(JSON.parse(
-  Deno.readTextFileSync(new URL("../../vertrag/2/beispiele/aufrufe.json", import.meta.url)),
+  Deno.readTextFileSync(new URL(`../../vertrag/${CONTRACT}/beispiele/aufrufe.json`, import.meta.url)),
 )) as { calls: { name: string; input: Json; valid: boolean }[] };
 /** Diagramm und Gedächtnis hat nur der Assistent in der App. */
 const ONLY_ASSISTANT = ["show_chart", "remember", "forget"];

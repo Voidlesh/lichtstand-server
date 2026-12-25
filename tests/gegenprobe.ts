@@ -3,6 +3,7 @@
 //   deno task gegenprobe "Wort"     nur Schutzstellen, deren Name das Wort enthält
 import { print } from "../scripts/_werkzeug.ts";
 import { callFunction, sql, until } from "./integration/_hilfe.ts";
+import { CONTRACTS } from "../vertrag/fassungen.ts";
 
 interface Probe {
   guard: string;
@@ -71,7 +72,9 @@ function editFile(
 
 /** Ergebnisse zählen gegen jede gehaltene Fassung, deshalb muss die Stelle in allen fehlen. */
 const inEveryContract = (from: string, to: string) =>
-  ["1", "2"].map((n) => editFile(`../../vertrag/${n}/aktionen.json`, from, to, { restart: false })).reduce(
+  Object.keys(CONTRACTS).map((n) =>
+    editFile(`../../vertrag/${n}/aktionen.json`, from, to, { restart: false })
+  ).reduce(
     both,
   );
 
@@ -1510,6 +1513,44 @@ const probes: Probe[] = [
       "return one === undefined ? [] : [one];",
       { restart: false },
     ),
+  },
+  {
+    guard: "Gekürztes gilt nicht als nicht gemessen",
+    file: "unit/lesen",
+    test: "Beim Übertragen gekürzt: Die KI",
+    ...editFile("mcp/filter.ts", "data.is_shortened === true", "false", { restart: false }),
+  },
+  {
+    guard: "Hinweis auf Gekürztes ersetzt den anderen nicht",
+    file: "unit/lesen",
+    test: "Zu lang:",
+    ...editFile("mcp/filter.ts", '[note, cut].filter(Boolean).join(" ")', "cut ?? note", { restart: false }),
+  },
+  {
+    guard: "Weggelassene Kraftwerte sind keine leere Liste",
+    file: "unit/lesen",
+    test: "Beim Übertragen gekürzt: Fehlen",
+    ...editFile("mcp/filter.ts", "if (!strength && is_shortened === true)", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Neue Einflüsse des Vertrags fallen auf",
+    file: "unit/lesen",
+    test: "Einflüsse: Jeder Name",
+    ...editFile("mcp/filter.ts", '  "Magermasse",\n', "", { restart: false }),
+  },
+  {
+    guard: "Schema 1 der Bereiche gilt weiter",
+    file: "unit/lesen",
+    test: "Bereiche: Die Beispiele",
+    ...editFile("_shared/areas.ts", "contracts.find((contract) =>", "[newest].find((contract) =>", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Wartendes gilt nicht als erledigt",
+    file: "unit/ki",
+    test: "Was auf die Person wartet",
+    ...editFile("ai/prompts/chat.md", ", bei jedem Werkzeug", "", { restart: false }),
   },
   {
     guard: "Entfernte Einheit nicht noch einmal ändern",

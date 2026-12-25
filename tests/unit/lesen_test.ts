@@ -8,6 +8,7 @@ import {
   assertThrows,
 } from "@std/assert";
 import {
+  type AreaContract,
   type AreaData,
   areaSchema,
   isAreaData,
@@ -19,15 +20,21 @@ import { open, seal } from "../../supabase/functions/_shared/crypto.ts";
 import { belongsTo, serviceOf } from "../../supabase/functions/_shared/redirects.ts";
 import { fits, type Schema } from "../../supabase/functions/_shared/schema.ts";
 import { MUSCLES, search } from "../../supabase/functions/mcp/exercises.ts";
-import { read, Refusal } from "../../supabase/functions/mcp/filter.ts";
+import { MARKERS, read, Refusal } from "../../supabase/functions/mcp/filter.ts";
 import { toolsFor } from "../../supabase/functions/mcp/mcp.ts";
 import { AREAS } from "../../vertrag/bereiche.ts";
 
-const NAMES = Object.keys(AREAS[1].areas);
-const example = (area: string): AreaData =>
+const HELD: Record<number, AreaContract> = AREAS;
+const NEWEST = Math.max(...Object.keys(HELD).map(Number));
+const NAMES = Object.keys(HELD[NEWEST]!.areas);
+const example = (area: string, number = NEWEST): AreaData =>
   JSON.parse(
-    Deno.readTextFileSync(new URL(`../../vertrag/1/beispiele/bereich-${area}.json`, import.meta.url)),
+    Deno.readTextFileSync(
+      new URL(`../../vertrag/${number}/beispiele/bereich-${area}.json`, import.meta.url),
+    ),
   );
+/** Der älteste gehaltene Vertrag, noch mit Bereichen in Schema 1. */
+const OLDEST = Math.min(...Object.keys(HELD).map(Number));
 
 const contract = newestContract();
 const resultOf = (tool: string) =>
@@ -56,11 +63,12 @@ function objects(value: unknown, path: (string | number)[] = []): (string | numb
 }
 
 Deno.test("Bereiche: Die Beispiele des Vertrags gehen durch, ein fremdes Feld an keiner Stelle", () => {
-  for (const area of NAMES) {
-    const schema = areaSchema(area, 1);
-    assert(isAreaData(example(area), schema), area);
-    for (const path of objects(example(area))) {
-      const data = example(area);
+  // Auch die alte Form: Apps mit einem älteren Vertrag übertragen weiter.
+  for (const [area, number] of NAMES.flatMap((name) => [[name, OLDEST], [name, NEWEST]] as const)) {
+    const schema = areaSchema(area, HELD[number]!.schema);
+    assert(isAreaData(example(area, number), schema), `${area} aus Vertrag ${number}`);
+    for (const path of objects(example(area, number))) {
+      const data = example(area, number);
       // deno-lint-ignore no-explicit-any
       const place = path.reduce((part: any, key) => part[key], data);
       for (const name of ["cycle", "lab_results", "blood_glucose", "note"]) {
@@ -69,8 +77,58 @@ Deno.test("Bereiche: Die Beispiele des Vertrags gehen durch, ein fremdes Feld an
         delete place[name];
       }
     }
-    assertFalse(isAreaData({ ...example(area), is_demo: true }, schema), `${area}: Beispieldaten`);
+    assertFalse(isAreaData({ ...example(area, number), is_demo: true }, schema), `${area}: Beispieldaten`);
   }
+});
+
+Deno.test("Bereiche: Verträge mit demselben Schema haben dieselbe Form, sonst gälte die falsche", () => {
+  assertEquals([HELD[OLDEST]!.schema, HELD[NEWEST]!.schema], [1, 2]);
+  for (const one of Object.values(HELD)) {
+    for (const other of Object.values(HELD)) {
+      if (one.schema === other.schema) assertEquals(one, other);
+    }
+  }
+});
+
+Deno.test("Bereiche: Schema 2 kennt is_shortened und kein guide, Schema 1 umgekehrt", () => {
+  for (const area of NAMES) {
+    const accepts = (number: number, change: Json) =>
+      isAreaData({ ...example(area, number), ...change }, areaSchema(area, HELD[number]!.schema));
+    for (const is_shortened of [true, false]) {
+      assert(accepts(NEWEST, { is_shortened }), area);
+      assertFalse(accepts(OLDEST, { is_shortened }), area);
+    }
+    assertFalse(accepts(NEWEST, { is_shortened: "true" }), area);
+    assertFalse(accepts(NEWEST, { guide: "Hinweis" }), area);
+    assert(accepts(OLDEST, { guide: "Hinweis" }), area);
+    // Die Nummer im Inhalt muss zu seiner Form passen.
+    assertFalse(accepts(NEWEST, { schema: 1 }) || accepts(OLDEST, { schema: 2 }), area);
+  }
+});
+
+Deno.test("Bereiche: Namen von Einflüssen, Bestandteilen und Phase nur aus der Liste des Vertrags", () => {
+  const accepts = (area: string, change: Json) =>
+    isAreaData({ ...example(area), ...change }, areaSchema(area, HELD[NEWEST]!.schema));
+  const overview = (area: string) => example(area).overview as Json;
+  const parts = (name: string) => [{ name, points: 80 }];
+  const cases: [string, string, (name: string) => Json][] = [
+    ["body", "Schlafdauer", (name) => ({ markers: [{ name }] })],
+    ["recovery", "Ruhepuls", (name) => ({ days: [{ date: "2026-06-17", parts: parts(name) }] })],
+    ["recovery", "Schlaf", (name) => ({ overview: { ...overview("recovery"), parts: parts(name) } })],
+    ["training", "building", (phase) => ({ overview: { ...overview("training"), phase } })],
+  ];
+  for (const [area, known, change] of cases) {
+    assert(accepts(area, change(known)), `${area}: ${known}`);
+    for (const wrong of ["Zyklus", "Blutzucker", known + " ", ""]) {
+      assertFalse(accepts(area, change(wrong)), `${area}: ${wrong}`);
+    }
+  }
+});
+
+Deno.test("Einflüsse: Jeder Name des Vertrags ist ohne Journal sichtbar oder stammt daraus", () => {
+  const names = HELD[NEWEST]!.areas.body!.properties!.markers!.items!.properties!.name!.enum as string[];
+  const fromJournal = ["Alkohol", "Rauchen"];
+  assertEquals([...MARKERS, ...fromJournal].sort(), [...names].sort());
 });
 
 Deno.test("Bereiche: Das Schema benutzt nur, was der Server prüft", () => {
@@ -101,7 +159,9 @@ Deno.test("Bereiche: Das Schema benutzt nur, was der Server prüft", () => {
     if (schema.items) check(schema.items as Json, `${path}[]`);
     for (const one of (schema.anyOf ?? []) as Json[]) check(one, `${path}|`);
   };
-  for (const [area, schema] of Object.entries(AREAS[1].areas)) check(schema as unknown as Json, area);
+  for (const { areas } of Object.values(HELD)) {
+    for (const [area, schema] of Object.entries(areas)) check(schema as unknown as Json, area);
+  }
   for (const { id, schema } of toolsFor({ areas: NAMES, write_areas: NAMES }, contract)) check(schema, id);
 });
 
@@ -164,6 +224,58 @@ Deno.test("Jede Antwort hat genau die Form ihrer Aktion", () => {
     const { data } = JSON.parse(read(id, { from: "2026-06-01", to: "2026-06-17" }, areas, NOW));
     assert(fits(data, resultOf(id)), id);
   }
+});
+
+Deno.test("Kopie in Schema 1: Jedes Werkzeug liest sie weiter", () => {
+  const old = new Map(
+    NAMES.map((area) => [area, { ...stored(area), data: example(area, OLDEST) }] as const),
+  );
+  for (const { id, area } of toolsFor({ areas: NAMES, write_areas: [] }, contract)) {
+    if (id === "search_exercises") continue;
+    const areas = area ? new Map([[area, old.get(area)!]]) : old;
+    const { data, note } = JSON.parse(read(id, { from: "2026-06-01", to: "2026-06-17" }, areas, NOW));
+    assert(fits(data, resultOf(id)), id);
+    assertEquals(note, undefined, id);
+  }
+});
+
+const CUT = "Ältere Einträge können fehlen. Das heißt nicht, dass damals nichts gemessen wurde.";
+
+Deno.test("Beim Übertragen gekürzt: Die KI erfährt es bei jedem Werkzeug, in der Übersicht mit dem Bereich", () => {
+  const args = { from: "2026-06-01", to: "2026-06-17" };
+  for (const { id, area } of toolsFor({ areas: NAMES, write_areas: [] }, contract)) {
+    if (!area || id === "search_exercises") continue;
+    const cut = answer(id, args, [area, stored(area, { is_shortened: true })]);
+    assertEquals(cut.note, `Beim Übertragen gekürzt: ${CUT}`, id);
+    assertFalse(cut.guide.includes("nicht gemessen"), id);
+    for (const change of [{}, { is_shortened: false }]) {
+      const whole = answer(id, args, [area, stored(area, change)]);
+      assertFalse("note" in whole, id);
+      assertStringIncludes(whole.guide, "Fehlende Werte wurden nicht gemessen");
+    }
+  }
+  const cut = { is_shortened: true };
+  const { note } = answer(
+    "get_overview",
+    {},
+    ["sleep", stored("sleep")],
+    ["nutrition", stored("nutrition", cut)],
+    ["training", stored("training", cut)],
+  );
+  assertEquals(note, `Beim Übertragen gekürzt bei nutrition, training: ${CUT}`);
+});
+
+Deno.test("Beim Übertragen gekürzt: Fehlen die Kraftwerte, ist das keine leere Liste", () => {
+  const training = (change: Json): [string, StoredArea] => ["training", stored("training", change)];
+  const gone = { strength: undefined, is_shortened: true };
+  for (const args of [{}, { exercise_id: "plank" }]) {
+    assertEquals(
+      refusal(() => answer("get_strength", args, training(gone))),
+      "Die Kraftwerte passten beim letzten Übertragen nicht mehr hinein. Bitte in der App ansehen.",
+    );
+  }
+  assertEquals(answer("get_strength", {}, training({ strength: undefined })).data, { exercises: [] });
+  assert(answer("get_strength", {}, training({ is_shortened: true })).data.exercises.length > 0);
 });
 
 Deno.test("Zeitraum: zugeschnitten, auf heute begrenzt, höchstens 92 Tage", () => {
@@ -261,12 +373,14 @@ Deno.test("Zu lang: Die ältesten Tage fallen ganz weg, und die KI erfährt es",
     date: new Date(start + n * 86_400_000).toISOString().slice(0, 10),
     meals,
   }));
-  const area: [string, StoredArea] = ["nutrition", stored("nutrition", { days })];
+  const area: [string, StoredArea] = ["nutrition", stored("nutrition", { days, is_shortened: true })];
   const text = read("get_nutrition", { from: "2026-03-18", to: "2026-06-17" }, new Map([area]), NOW);
   assert(text.length <= 60_000 && text.length > 55_000, String(text.length));
   const { data, note } = JSON.parse(text);
   assertEquals(data.days.at(-1).date, "2026-06-17");
   assertStringIncludes(note, `Tage vor ${data.days[0].date} fehlen`);
+  // Schon beim Übertragen gekürzt: Beide Hinweise stehen da.
+  assert(note.endsWith(` Beim Übertragen gekürzt: ${CUT}`), note);
 });
 
 Deno.test("Fremder Text: Steuerzeichen werden zu Leerzeichen, Namen stehen nur in data", () => {

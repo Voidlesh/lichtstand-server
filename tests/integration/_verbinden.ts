@@ -1,7 +1,7 @@
 // Gemeinsames für die Tests zu eigenen KIs: die KI, die Seite und die App als drei getrennte Beteiligte.
 import { assertEquals } from "@std/assert";
 import { API, callFunction, newSession, noteSecrets, PUBLISHABLE, type Session } from "./_hilfe.ts";
-import type { Json } from "./_ki.ts";
+import { CONTRACT, type Json } from "./_ki.ts";
 
 export const PAGE = "http://127.0.0.1:3000";
 export const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
@@ -245,9 +245,9 @@ export async function callTool(token: string, name: string, args: Json = {}): Pr
   return { status, isError: Boolean(body?.result?.isError ?? body?.error), text, json };
 }
 
-/** Beispiel aus dem Vertrag. */
-export function example(area: string): Json {
-  const url = new URL(`../../vertrag/1/beispiele/bereich-${area}.json`, import.meta.url);
+/** Beispiel aus dem neuesten Vertrag. Vertrag 1 hat die Bereiche noch in Schema 1. */
+export function example(area: string, contract = CONTRACT): Json {
+  const url = new URL(`../../vertrag/${contract}/beispiele/bereich-${area}.json`, import.meta.url);
   return JSON.parse(Deno.readTextFileSync(url));
 }
 

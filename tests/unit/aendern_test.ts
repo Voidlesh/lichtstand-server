@@ -15,7 +15,7 @@ import { AREAS } from "../../vertrag/bereiche.ts";
 
 const contract = newestContract();
 const NUMBER = contract.aktionen.contract;
-const ALL = Object.keys(AREAS[1].areas);
+const ALL = Object.keys(AREAS[NUMBER as keyof typeof AREAS].areas);
 const { calls } = JSON.parse(
   Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/aufrufe.json`, import.meta.url)),
 ) as { calls: { name: string; input: Json; valid: boolean }[] };

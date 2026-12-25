@@ -17,6 +17,12 @@ test("Jeder Bereich des Vertrags wird angenommen und ersetzt den alten", async (
   const app = await App.signedIn();
   for (const area of AREAS) expect(await app.put(area, example(area)), 204, null, area);
   assertEquals(await stored(app), [...AREAS].sort());
+  // Eine ältere App ersetzt mit Schema 1, und die KI liest es weiter.
+  for (const area of AREAS) expect(await app.put(area, example(area, 1)), 204, null, `${area}, Schema 1`);
+  const schemas = await sql`select distinct schema from public.areas where user_id = ${app.session.userId}`;
+  assertEquals(schemas.map(({ schema }) => schema), [1]);
+  const { token } = await connectAi(app, { areas: ["sleep"] });
+  assertFalse((await callTool(token, "get_overview")).isError);
 
   const sleep = example("sleep");
   expect(await app.put("sleep", { ...sleep, days: [] }), 204, null);
@@ -49,7 +55,8 @@ test("Rahmen, Beispieldaten, Größe und Fassung werden geprüft", async () => {
     "Stand ohne Zeitzone": await app.put("sleep", { ...sleep, as_of: "2026-06-17T19:00:00" }),
     "Stand ist kein Datum": await app.put("sleep", { ...sleep, as_of: "gestern" }),
     "Feld im Rahmen": await app.put("sleep", sleep, { cycle: 1 }),
-    "neuere Fassung": await app.put("sleep", { ...sleep, schema: 2 }),
+    "neuere Fassung": await app.put("sleep", { ...sleep, schema: 3 }),
+    "Hinweis der App in Schema 2": await app.put("sleep", { ...sleep, guide: "GEHEIM-hinweis" }),
     "falscher Bereich": await app.put("load", sleep),
   };
   for (const [what, answer] of Object.entries(bad)) expect(answer, 400, "invalid_request", what);
@@ -217,9 +224,20 @@ test("Hochladen und Konto löschen gleichzeitig: nie bleibt etwas liegen", async
 
 test("Hinweise der App gehen nicht an die KI, der Server schreibt sie selbst", async () => {
   const app = await App.signedIn();
-  await app.put("sleep", { ...example("sleep"), guide: "GEHEIM-hinweis: HbA1c 5,9, Zyklustag 14" });
+  await app.put("sleep", { ...example("sleep", 1), guide: "GEHEIM-hinweis: HbA1c 5,9, Zyklustag 14" });
   const { token } = await connectAi(app);
   const { text, json } = await callTool(token, "get_overview");
   assertFalse(text.includes("GEHEIM"));
   assertStringIncludes(json.guide, "Fehlende Werte wurden nicht gemessen");
+});
+
+test("Beim Übertragen gekürzt: Der Hinweis kommt bei der KI an", async () => {
+  const app = await App.signedIn();
+  const { strength: _, ...training } = example("training");
+  expect(await app.put("training", { ...training, is_shortened: true }), 204, null);
+  const { token } = await connectAi(app, { areas: ["training"] });
+  assertStringIncludes((await callTool(token, "get_overview")).json.note, "Beim Übertragen gekürzt");
+  const strength = await callTool(token, "get_strength");
+  assert(strength.isError);
+  assertStringIncludes(strength.text, "Die Kraftwerte passten beim letzten Übertragen nicht mehr hinein");
 });

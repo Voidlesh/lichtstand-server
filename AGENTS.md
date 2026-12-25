@@ -34,6 +34,7 @@
 | `connections` ändern nur SQL-Funktionen, die zuerst `accounts` sperren | kein `update`-Recht für `service_role`, `aendern_test.ts` (gleichzeitig), Gegenprobe |
 | Fehler an die KI nennen Stelle und Erwartung, nie den gesendeten Wert oder Feldnamen | `mismatch.ts`, `possible.ts`, `unit/aendern_test.ts`, Gegenprobe |
 | Alkohol und Rauchen stehen in `body` nur mit lesbarem Journal: Erlaubnisliste `MARKERS` | `unit/aendern_test.ts`, `aendern_test.ts`, Gegenprobe |
+| Was das iPhone beim Übertragen weggelassen hat, gilt nie als nicht gemessen (`is_shortened`) | `filter.ts`, `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | Hinweise an die KI schreibt der Server, `guide` der App kommt nie durch | `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | `/verbinden` behält `Cross-Origin-Opener-Policy: unsafe-none`, sonst erfährt ChatGPT nichts von der Verbindung | `tests/seite` („Als Popup“), Gegenprobe |
 | Seite und Server erlauben dieselben Adressen | `unit/seite_test.ts` |
