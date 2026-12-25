@@ -274,6 +274,16 @@ Deno.test("Beim Übertragen gekürzt: Die KI erfährt es bei jedem Werkzeug, in 
   assertStringIncludes(whole.guide, "Ein Tag ohne kcal wurde nicht eingetragen");
 });
 
+Deno.test("Beschreibungen: Wo es beim Lesen heißt, etwas sei nicht da gewesen, steht auch gekürzt", () => {
+  const said = toolsFor({ areas: NAMES, write_areas: [] }, contract).flatMap(({ id, summary }) =>
+    summary.split(/(?<=\.) /).filter((sentence) => NEVER_THERE.test(sentence)).map((sentence) => {
+      assertStringIncludes(sentence, "gekürzt", id);
+      return id;
+    })
+  );
+  assertEquals(said, ["get_overview", "get_nutrition"]);
+});
+
 Deno.test("Beim Übertragen gekürzt: Fehlen die Kraftwerte, ist das keine leere Liste", () => {
   const training = (change: Json): [string, StoredArea] => ["training", stored("training", change)];
   const gone = { strength: undefined, is_shortened: true };

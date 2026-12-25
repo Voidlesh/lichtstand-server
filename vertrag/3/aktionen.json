@@ -629,7 +629,7 @@
         ],
         "type" : "object"
       },
-      "summary" : "Heutige Werte aller freigegebenen Bereiche mit Trainingsplan für heute. Zuerst benutzen, wenn es um den Tag insgesamt geht. Fehlende Werte wurden nicht gemessen.",
+      "summary" : "Heutige Werte aller freigegebenen Bereiche mit Trainingsplan für heute. Zuerst benutzen, wenn es um den Tag insgesamt geht. Ein fehlender Wert ist nicht 0: Er wurde nicht gemessen, nicht eingetragen oder beim Übertragen gekürzt.",
       "title" : "Übersicht von heute"
     },
     {
@@ -2180,7 +2180,7 @@
         ],
         "type" : "object"
       },
-      "summary" : "Alle Trainingspläne mit Wochen und Einheiten, dazu die Routinen. Vor change_plan immer lesen: Dort stehen id und revision jeder Einheit.",
+      "summary" : "Trainingspläne mit Wochen und Einheiten, dazu die Routinen. Vor change_plan immer lesen: Dort stehen id und revision jeder Einheit.",
       "title" : "Trainingspläne"
     },
     {
@@ -2542,7 +2542,7 @@
         ],
         "type" : "object"
       },
-      "summary" : "Ernährung je Tag: Summen, Ziele, Wasser, Koffein und die Mahlzeiten. Ein Tag ohne Mahlzeiten wurde nicht eingetragen, er heißt nicht gefastet.",
+      "summary" : "Ernährung je Tag: Summen, Ziele, Wasser, Koffein und die Mahlzeiten. Ein Tag ohne Mahlzeiten heißt nicht gefastet: Es wurde nichts eingetragen, oder ältere Mahlzeiten wurden beim Übertragen gekürzt.",
       "title" : "Ernährung"
     },
     {
@@ -2780,6 +2780,119 @@
       "title" : "Eigene Änderungen"
     },
     {
+      "access" : "phone_only",
+      "channels" : [
+        "assistant"
+      ],
+      "confirmation" : "none",
+      "id" : "show_chart",
+      "kind" : "read",
+      "result" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "days" : {
+            "description" : "Tage mit Wert. Die Person sieht das Diagramm schon",
+            "minimum" : 2,
+            "type" : "integer"
+          },
+          "from" : {
+            "pattern" : "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type" : "string"
+          },
+          "metric" : {
+            "enum" : [
+              "sleep_score",
+              "recovery",
+              "load",
+              "energy",
+              "stress",
+              "resting_hr",
+              "hrv",
+              "walking_hr",
+              "vo2max",
+              "sleep_duration",
+              "respiratory_rate",
+              "spo2",
+              "wrist_temp",
+              "steps",
+              "distance",
+              "walking_speed",
+              "exercise_min",
+              "active_kcal",
+              "stand_hours",
+              "daylight",
+              "weight",
+              "body_fat",
+              "lean_mass"
+            ],
+            "type" : "string"
+          },
+          "to" : {
+            "pattern" : "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "metric",
+          "from",
+          "to",
+          "days"
+        ],
+        "type" : "object"
+      },
+      "schema" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "from" : {
+            "description" : "erster Tag, JJJJ-MM-TT",
+            "pattern" : "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type" : "string"
+          },
+          "metric" : {
+            "enum" : [
+              "sleep_score",
+              "recovery",
+              "load",
+              "energy",
+              "stress",
+              "resting_hr",
+              "hrv",
+              "walking_hr",
+              "vo2max",
+              "sleep_duration",
+              "respiratory_rate",
+              "spo2",
+              "wrist_temp",
+              "steps",
+              "distance",
+              "walking_speed",
+              "exercise_min",
+              "active_kcal",
+              "stand_hours",
+              "daylight",
+              "weight",
+              "body_fat",
+              "lean_mass"
+            ],
+            "type" : "string"
+          },
+          "to" : {
+            "description" : "letzter Tag, JJJJ-MM-TT, höchstens 92 Tage",
+            "pattern" : "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "metric",
+          "from",
+          "to"
+        ],
+        "type" : "object"
+      },
+      "summary" : "Zeigt der Person im Gespräch ein Diagramm mit einem Wert je Tag. Benutzen, wenn ein Verlauf mehr sagt als einzelne Zahlen oder wenn sie ein Diagramm möchte. Zurück kommt nur, an wie vielen Tagen es Werte gibt (days). Brauchst du die Zahlen selbst, lies sie mit der passenden Aktion.",
+      "title" : "Diagramm"
+    },
+    {
       "access" : "area",
       "area" : "nutrition",
       "channels" : [
@@ -2793,20 +2906,26 @@
         "additionalProperties" : false,
         "properties" : {
           "change_id" : {
-            "description" : "für undo_change",
+            "description" : "für undo_change, nur wenn es ausgeführt ist",
             "pattern" : "^([0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
             "type" : "string"
           },
+          "state" : {
+            "description" : "nur vorgeschlagen: wartet auf die Zustimmung der Person, noch ist nichts geändert. Dann fehlen summary und change_id",
+            "enum" : [
+              "shown_to_user"
+            ],
+            "type" : "string"
+          },
           "summary" : {
-            "description" : "ist ausgeführt",
+            "description" : "ist ausgeführt. Fehlt, solange es nur vorgeschlagen ist",
             "maxLength" : 300,
             "minLength" : 1,
             "type" : "string"
           }
         },
         "required" : [
-          "summary",
-          "change_id"
+
         ],
         "type" : "object"
       },
@@ -2843,7 +2962,7 @@
         ],
         "type" : "object"
       },
-      "summary" : "Trägt Wasser in ml oder Koffein in mg ein. Nur benutzen, wenn die Person etwas eintragen möchte.",
+      "summary" : "Trägt Wasser in ml oder Koffein in mg ein. Nur benutzen, wenn die Person etwas eintragen möchte. Kommt state: shown_to_user zurück, ist es nur vorgeschlagen und noch nicht geschehen: Die Person entscheidet.",
       "title" : "Getränk eintragen",
       "variants" : [
         {
@@ -3087,20 +3206,26 @@
         "additionalProperties" : false,
         "properties" : {
           "change_id" : {
-            "description" : "für undo_change",
+            "description" : "für undo_change, nur wenn es ausgeführt ist",
             "pattern" : "^([0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
             "type" : "string"
           },
+          "state" : {
+            "description" : "nur vorgeschlagen: wartet auf die Zustimmung der Person, noch ist nichts geändert. Dann fehlen summary und change_id",
+            "enum" : [
+              "shown_to_user"
+            ],
+            "type" : "string"
+          },
           "summary" : {
-            "description" : "ist ausgeführt",
+            "description" : "ist ausgeführt. Fehlt, solange es nur vorgeschlagen ist",
             "maxLength" : 300,
             "minLength" : 1,
             "type" : "string"
           }
         },
         "required" : [
-          "summary",
-          "change_id"
+
         ],
         "type" : "object"
       },
@@ -3138,7 +3263,7 @@
         ],
         "type" : "object"
       },
-      "summary" : "Beantwortet einen Journal-Eintrag für einen Tag oder leert ihn.",
+      "summary" : "Beantwortet einen Journal-Eintrag für einen Tag oder leert ihn. Kommt state: shown_to_user zurück, ist es nur vorgeschlagen und noch nicht geschehen: Die Person entscheidet.",
       "title" : "Journal-Eintrag setzen"
     },
     {
@@ -3155,7 +3280,7 @@
         "additionalProperties" : false,
         "properties" : {
           "change_id" : {
-            "description" : "für undo_change",
+            "description" : "für undo_change, nur wenn es ausgeführt ist",
             "pattern" : "^([0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
             "type" : "string"
           },
@@ -3165,16 +3290,22 @@
             "minLength" : 1,
             "type" : "string"
           },
+          "state" : {
+            "description" : "nur vorgeschlagen: wartet auf die Zustimmung der Person, noch ist nichts geändert. Dann fehlen summary und change_id",
+            "enum" : [
+              "shown_to_user"
+            ],
+            "type" : "string"
+          },
           "summary" : {
-            "description" : "ist ausgeführt",
+            "description" : "ist ausgeführt. Fehlt, solange es nur vorgeschlagen ist",
             "maxLength" : 300,
             "minLength" : 1,
             "type" : "string"
           }
         },
         "required" : [
-          "summary",
-          "change_id"
+
         ],
         "type" : "object"
       },
@@ -3231,7 +3362,7 @@
         ],
         "type" : "object"
       },
-      "summary" : "Trägt ein Training nach, das keine Uhr aufgezeichnet hat.",
+      "summary" : "Trägt ein Training nach, das keine Uhr aufgezeichnet hat. Kommt state: shown_to_user zurück, ist es nur vorgeschlagen und noch nicht geschehen: Die Person entscheidet.",
       "title" : "Training nachtragen"
     },
     {
@@ -3248,7 +3379,7 @@
         "additionalProperties" : false,
         "properties" : {
           "change_id" : {
-            "description" : "für undo_change",
+            "description" : "für undo_change, nur wenn es ausgeführt ist",
             "pattern" : "^([0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
             "type" : "string"
           },
@@ -3257,14 +3388,14 @@
             "type" : "string"
           },
           "state" : {
-            "description" : "wartet auf die Zustimmung der Person, noch ist nichts geändert",
+            "description" : "nur vorgeschlagen: wartet auf die Zustimmung der Person, noch ist nichts geändert. Dann fehlen summary und change_id",
             "enum" : [
               "shown_to_user"
             ],
             "type" : "string"
           },
           "summary" : {
-            "description" : "ist ausgeführt",
+            "description" : "ist ausgeführt. Fehlt, solange es nur vorgeschlagen ist",
             "maxLength" : 300,
             "minLength" : 1,
             "type" : "string"
@@ -3881,19 +4012,19 @@
         "additionalProperties" : false,
         "properties" : {
           "change_id" : {
-            "description" : "für undo_change",
+            "description" : "für undo_change, nur wenn es ausgeführt ist",
             "pattern" : "^([0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
             "type" : "string"
           },
           "state" : {
-            "description" : "wartet auf die Zustimmung der Person, noch ist nichts geändert",
+            "description" : "nur vorgeschlagen: wartet auf die Zustimmung der Person, noch ist nichts geändert. Dann fehlen summary und change_id",
             "enum" : [
               "shown_to_user"
             ],
             "type" : "string"
           },
           "summary" : {
-            "description" : "ist ausgeführt",
+            "description" : "ist ausgeführt. Fehlt, solange es nur vorgeschlagen ist",
             "maxLength" : 300,
             "minLength" : 1,
             "type" : "string"
@@ -3919,6 +4050,155 @@
       },
       "summary" : "Nimmt eine eigene Änderung der letzten 30 Tage zurück. Getränk, Journal, Training und eine neu angelegte Routine gehen sofort. Bei Mahlzeiten, Plänen und geänderten Routinen bestätigt die Person, ebenso, wenn sie danach selbst etwas daran geändert hat.",
       "title" : "Änderung zurücknehmen"
+    },
+    {
+      "access" : "phone_only",
+      "channels" : [
+        "assistant"
+      ],
+      "confirmation" : "by_size",
+      "id" : "remember",
+      "kind" : "write",
+      "result" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "change_id" : {
+            "description" : "nur bei remembered, für undo_change",
+            "pattern" : "^([0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+            "type" : "string"
+          },
+          "entries" : {
+            "items" : {
+              "additionalProperties" : false,
+              "properties" : {
+                "id" : {
+                  "description" : "für forget, bei known der vorhandene Eintrag",
+                  "pattern" : "^m[1-9][0-9]{0,8}$",
+                  "type" : "string"
+                },
+                "message" : {
+                  "description" : "nur bei refused",
+                  "maxLength" : 300,
+                  "minLength" : 1,
+                  "type" : "string"
+                },
+                "reason" : {
+                  "description" : "nur bei refused",
+                  "enum" : [
+                    "private",
+                    "known",
+                    "full"
+                  ],
+                  "type" : "string"
+                },
+                "status" : {
+                  "enum" : [
+                    "remembered",
+                    "shown_to_user",
+                    "refused"
+                  ],
+                  "type" : "string"
+                }
+              },
+              "required" : [
+                "status"
+              ],
+              "type" : "object"
+            },
+            "maxItems" : 10,
+            "minItems" : 1,
+            "type" : "array"
+          },
+          "state" : {
+            "description" : "remembered: gemerkt. shown_to_user: nur vorgeschlagen, bis die Person übernimmt. refused: kein Eintrag ging",
+            "enum" : [
+              "remembered",
+              "shown_to_user",
+              "refused"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "state",
+          "entries"
+        ],
+        "type" : "object"
+      },
+      "schema" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "entries" : {
+            "description" : "je Eintrag ein kurzer Satz in der Ich-Form, z. B. „Ich trainiere am liebsten morgens.“",
+            "items" : {
+              "maxLength" : 200,
+              "minLength" : 1,
+              "type" : "string"
+            },
+            "maxItems" : 10,
+            "minItems" : 1,
+            "type" : "array"
+          }
+        },
+        "required" : [
+          "entries"
+        ],
+        "type" : "object"
+      },
+      "summary" : "Merkt sich etwas für spätere Gespräche, insgesamt höchstens 50 Einträge. Nur Vorlieben, Ziele und Umstände, die die Person selbst genannt hat und die länger gelten. Einen einzelnen Eintrag merkt sich die App gleich. Mehrere auf einmal legt sie der Person erst als Vorschlag vor, ebenso jeden, wenn Text aus einer anderen KI im Gespräch steht. state und status sagen, was davon geschehen ist, auch welcher Eintrag abgelehnt wurde und warum.",
+      "title" : "Etwas merken"
+    },
+    {
+      "access" : "phone_only",
+      "channels" : [
+        "assistant"
+      ],
+      "confirmation" : "none",
+      "id" : "forget",
+      "kind" : "write",
+      "result" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "change_id" : {
+            "description" : "für undo_change, nur wenn es ausgeführt ist",
+            "pattern" : "^([0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+            "type" : "string"
+          },
+          "state" : {
+            "description" : "nur vorgeschlagen: wartet auf die Zustimmung der Person, noch ist nichts geändert. Dann fehlen summary und change_id",
+            "enum" : [
+              "shown_to_user"
+            ],
+            "type" : "string"
+          },
+          "summary" : {
+            "description" : "ist ausgeführt. Fehlt, solange es nur vorgeschlagen ist",
+            "maxLength" : 300,
+            "minLength" : 1,
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "schema" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "id" : {
+            "description" : "Kennung aus dem Gedächtnis am Anfang des Gesprächs oder aus remember, z. B. m7",
+            "pattern" : "^m[1-9][0-9]{0,8}$",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "summary" : "Löscht einen gemerkten Eintrag. Nur, wenn die Person es will oder er durch ihre neue Aussage nicht mehr stimmt. Hat sich etwas geändert, erst löschen, dann das Neue merken. Kommt state: shown_to_user zurück, ist es nur vorgeschlagen und noch nicht geschehen: Die Person entscheidet.",
+      "title" : "Etwas vergessen"
     }
   ],
   "contract" : 3,

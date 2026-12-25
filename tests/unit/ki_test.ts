@@ -23,10 +23,6 @@ const rules = chatSystem("calm")[0]!.text;
 const HELD: Record<number, Contract> = CONTRACTS;
 const NUMBERS = Object.keys(HELD).map(Number);
 const NEWEST = newestContract().aktionen.contract;
-/** Neueste Fassung mit dem Gedächtnis. Vertrag 3 hat es erst mit dem endgültigen Stand der App. */
-const MEMORY = Math.max(
-  ...NUMBERS.filter((number) => HELD[number]!.aktionen.actions.some(({ id }) => id === "remember")),
-);
 const examples = (contract: number) => new URL(`../../vertrag/${contract}/beispiele/`, import.meta.url);
 /** Die Beispiele tragen die Nummer der Regeln, mit der die App sie geschrieben hat. Hier gilt die heutige. */
 const example = (name: string, contract = NEWEST) => {
@@ -241,7 +237,7 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
   for (const number of NUMBERS) {
     const names = [...Deno.readDirSync(examples(number))].map(({ name }) => name)
       .filter((name) => name.startsWith("anfrage-"));
-    assertEquals(names.length, number === MEMORY || number === 2 ? 6 : 2);
+    assertEquals(names.length, { 1: 2, 2: 6, 3: 7 }[number]);
     for (const name of names) {
       const question = example(name, number);
       const { messages, contract } = checkQuestion(question);
@@ -255,8 +251,7 @@ Deno.test("Jede Fassung bekommt genau ihre Werkzeuge", () => {
   const added = ["show_chart", "remember", "forget"];
   assertEquals(names(1).filter((name) => added.includes(name)), []);
   assertEquals(names(2).filter((name) => !names(1).includes(name)), added);
-  assertEquals(names(MEMORY), names(2));
-  assertEquals(names(NEWEST).filter((name) => !added.includes(name)), names(1));
+  assertEquals(names(NEWEST), names(2));
 });
 
 /** Neueste Fassung, in der ein Werkzeug anders heißt und zwei Ergebnisse eine andere Form haben. */
@@ -504,6 +499,15 @@ Deno.test("Kennungen: nur die Formen des Vertrags, illness und pain nie", () => 
       exercise(`eigen-${UUID} Zyklus`),
     ]
   ) refused(bad[0], bad[1]);
+});
+
+Deno.test("Nur vorgeschlagen: Auch Getränk, Journal, Training und Vergessen dürfen auf die Person warten", () => {
+  for (const action of ["log_drink", "set_journal_entry", "log_workout", "forget"]) {
+    assert(passes(action, { state: "shown_to_user" }), action);
+    assert(passes(action, { summary: "Eingetragen", change_id: "0a1b2c3d" }), action);
+    refused(action, { state: "applied" });
+    refused(action, { state: "shown_to_user", cycle_day: 3 });
+  }
 });
 
 Deno.test("Misslungene Aktion: nur Art und Meldung, für jede Aktion", () => {

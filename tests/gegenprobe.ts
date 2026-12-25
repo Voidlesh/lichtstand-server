@@ -1521,6 +1521,17 @@ const probes: Probe[] = [
     ...editFile("ai/results.ts", `/"(?:[^"\\\\]|\\\\.?)*(?:"|$)|[{}]/gs`, "/[{}]/gs", { restart: false }),
   },
   {
+    guard: "Beschreibung im Vertrag nennt Gekürztes",
+    file: "unit/lesen",
+    test: "Beschreibungen:",
+    ...editFile(
+      "../../vertrag/3/aktionen.json",
+      ", oder ältere Mahlzeiten wurden beim Übertragen gekürzt",
+      "",
+      { restart: false },
+    ),
+  },
+  {
     guard: "Gekürzte Ernährung gilt nicht als nicht eingetragen",
     file: "unit/lesen",
     test: "Beim Übertragen gekürzt: Die KI",
