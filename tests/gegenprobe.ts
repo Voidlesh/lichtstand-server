@@ -796,8 +796,8 @@ const probes: Probe[] = [
     test: "Hinweise schreibt der Server",
     ...editFile(
       "mcp/filter.ts",
-      "          GUIDE,\n",
-      "          GUIDE,\n          stored[0]!.data.guide,\n",
+      "          UNITS,\n",
+      "          UNITS,\n          stored[0]!.data.guide,\n",
       {
         restart: false,
       },
@@ -1542,7 +1542,7 @@ const probes: Probe[] = [
     guard: "Schema 1 der Bereiche gilt weiter",
     file: "unit/lesen",
     test: "Bereiche: Die Beispiele",
-    ...editFile("_shared/areas.ts", "contracts.find((contract) =>", "[newest].find((contract) =>", {
+    ...editFile("_shared/areas.ts", "contract.schema === schema", "contract.schema > 1", {
       restart: false,
     }),
   },
