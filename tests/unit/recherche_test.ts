@@ -314,7 +314,9 @@ Deno.test("Recherche: Reißt der Strom ab, bleibt die ganze Reservierung stehen,
   const paused: Reply = { content: search(), stop: "pause_turn", ...used(1) };
   for (const then of ["end", "break", { error: "api_error", message: "GEHEIM-art" }] as const) {
     const broken: Reply = { content: [...search(), text("halb")], then };
-    for (const replies of [[broken], [paused, broken]]) {
+    // Auch vor dem ersten Treffer: Eine Suche kann schon laufen.
+    const early: Reply = { content: [text("Ich suche.")], then };
+    for (const replies of [[broken], [early], [paused, broken]]) {
       const { last, booked, logged } = await research(replies);
       assertEquals([last, booked], [{ type: "error", code: "unavailable" }, RESERVED], JSON.stringify(then));
       assertFalse(logged.includes("GEHEIM"));
