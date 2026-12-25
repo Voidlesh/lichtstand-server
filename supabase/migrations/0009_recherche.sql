@@ -1,4 +1,4 @@
--- Recherche im Netz: eigener Schalter, und jede Suche kostet zusätzlich zu den Token.
+-- Recherche im Netz: eigener Schalter, und jede Suche kostet zusätzlich zu den Token. Karten reservieren weniger.
 
 -- Aus, bis jemand sie bewusst einschaltet.
 insert into public.switches (key, value) values ('research', 'off');
@@ -7,6 +7,9 @@ insert into public.switches (key, value) values ('research', 'off');
 -- 25.12.2026.
 alter table intern.prices add column search bigint not null default 10000;
 alter table public.requests add column searches int not null default 0;
+
+-- Karten: höchstens zwei Aufrufe mit 20000 Token Eingabe und 3000 Ausgabe, das sind 7000.
+update intern.reservations set microusd = 10000 where kind = 'cards' and model = 'claude-haiku-5-5';
 
 -- Lehnt mit {"ok": false} ab und wirft dabei nie: Sonst würde auch das Schließen
 -- liegengebliebener Anfragen zurückgerollt, und das Konto bliebe "busy".

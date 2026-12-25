@@ -26,7 +26,7 @@ test("Angenommen: volle Reservierung steht sofort in requests und spend", async 
     { kind: "chat", model: SONNET, reserved: 300_000 },
     { kind: "chat", model: OPUS, reserved: 550_000 },
     { kind: "meal", model: SONNET, reserved: 300_000 },
-    { kind: "cards", model: HAIKU, reserved: 300_000 },
+    { kind: "cards", model: HAIKU, reserved: 10_000 },
     { kind: "research", model: SONNET, reserved: 400_000 },
   ];
   let total = 0;

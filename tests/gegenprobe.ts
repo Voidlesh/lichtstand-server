@@ -518,6 +518,12 @@ const probes: Probe[] = [
     ...edit(FINISH, ["+ v_searches *", "+ 0 *"]),
   },
   {
+    guard: "Karten: Reservierung deckt den Höchstfall",
+    file: "unit/recherche",
+    test: "Karten: Die Reservierung",
+    ...editFile("ai/params.ts", "maxInput: 20_000", "maxInput: 60_000", { restart: false }),
+  },
+  {
     guard: "Kalender: Ort, Teilnehmer und Notiz kommen nicht durch",
     file: "unit/ki",
     test: "Kalender: Nur Tag",

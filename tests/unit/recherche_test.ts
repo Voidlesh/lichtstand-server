@@ -11,7 +11,7 @@ import type { Admin } from "../../supabase/functions/_shared/db.ts";
 import { ApiError } from "../../supabase/functions/_shared/http.ts";
 import { fits } from "../../supabase/functions/_shared/schema.ts";
 import { answer } from "../../supabase/functions/ai/answer.ts";
-import { callParams } from "../../supabase/functions/ai/params.ts";
+import { callParams, LIMITS } from "../../supabase/functions/ai/params.ts";
 import { researchSystem } from "../../supabase/functions/ai/prompts.ts";
 import { checkQuestion } from "../../supabase/functions/ai/question.ts";
 import { CONTRACTS } from "../../vertrag/fassungen.ts";
@@ -300,23 +300,38 @@ Deno.test("Recherche: Wer auflegt, zahlt was gelesen wurde, und eine Pause wird 
   assertEquals([paused.booked, paused.anthropic.calls.length], [usage(1), 1]);
 });
 
+const sql = (name: string) =>
+  Deno.readTextFileSync(new URL(`../../supabase/migrations/${name}.sql`, import.meta.url));
+const number = (from: string, pattern: RegExp) => Number(pattern.exec(from)![1]);
+/** Mikrodollar je Token für Eingabe und Ausgabe. */
+const prices = (model: string) =>
+  new RegExp(`'${model}', [a-z']+, (\\d+), \\d+, \\d+, (\\d+)`).exec(sql("0002_kontingent"))!.slice(1)
+    .map((price) => Number(price) / 1_000_000) as [number, number];
+
 Deno.test("Recherche: Nach der Migration aus, und die Reservierung deckt drei Suchen und zwei volle Aufrufe", () => {
-  const sql = (name: string) =>
-    Deno.readTextFileSync(new URL(`../../supabase/migrations/${name}.sql`, import.meta.url));
   // Eingeschaltet wird sie von Hand.
   assertStringIncludes(sql("0009_recherche"), "values ('research', 'off');");
-  const number = (from: string, pattern: RegExp) => Number(pattern.exec(from)![1]);
   const reserved = number(sql("0002_kontingent"), /\('research', 'claude-sonnet-5-6', (\d+)\)/);
   const each = number(sql("0009_recherche"), /search bigint not null default (\d+)/);
-  const [, input, output] = /'claude-sonnet-5-6', 'standard', (\d+), \d+, \d+, (\d+)/
-    .exec(sql("0002_kontingent"))!.map((price) => Number(price) / 1_000_000);
+  const [input, output] = prices("claude-sonnet-5-6");
   const { max_tokens, tools } = callParams(checkQuestion(asked()), { profile: null, pseudonym: "x" });
   const { max_uses } = tools![0] as { max_uses: number };
   // Annahme, die Anleitung nennt keine Länge: höchstens 16 000 Token je Suche, geschätzt sind 8 000. Claude liest
   // alle bisherigen Treffer bei jedem Schritt neu, nach einer Pause noch einmal. Dazu Regeln und Frage, je Schritt 1 000.
   const steps = max_uses + 2;
   const read = 16_000 * (max_uses * (max_uses + 1) / 2 + max_uses) + 1_000 * steps;
-  const worst = max_uses * each + read * input! + 2 * max_tokens * output!;
+  const worst = max_uses * each + read * input + 2 * max_tokens * output;
+  assert(worst <= reserved, `${worst} von ${reserved}`);
+});
+
+Deno.test("Karten: Die Reservierung deckt zwei Aufrufe mit größter Eingabe und Ausgabe", () => {
+  const withCards = Math.max(...Object.keys(HELD).map(Number).filter((number) => HELD[number]!.karten));
+  const file = new URL(`../../vertrag/${withCards}/beispiele/anfrage-karten.json`, import.meta.url);
+  const question = checkQuestion(JSON.parse(Deno.readTextFileSync(file)));
+  const { model, max_tokens } = callParams(question, { profile: null, pseudonym: "x" });
+  const reserved = number(sql("0009_recherche"), /set microusd = (\d+) where kind = 'cards'/);
+  const [input, output] = prices(model);
+  const worst = 2 * (LIMITS.cards.maxInput * input + max_tokens * output);
   assert(worst <= reserved, `${worst} von ${reserved}`);
 });
 
