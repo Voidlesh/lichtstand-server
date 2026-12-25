@@ -1501,7 +1501,7 @@ const probes: Probe[] = [
     guard: "Übersicht mit nur einer Liste geht durch",
     file: "unit/ki",
     test: "Übersicht: Jede Auswahl",
-    ...editFile("ai/results.ts", "if (overview(parsed(text))) return true;", "", { restart: false }),
+    ...editFile("ai/results.ts", "start + object.length", "start + 1", { restart: false }),
   },
   {
     guard: "Mehrere Objekte in einer Zeile werden einzeln geprüft",
@@ -1509,10 +1509,30 @@ const probes: Probe[] = [
     test: "Übersicht: Jede Auswahl",
     ...editFile(
       "ai/results.ts",
-      "if (one !== undefined) return [one];",
-      "return one === undefined ? [] : [one];",
+      "rest = rest.slice(start + object.length);",
+      "return true;",
       { restart: false },
     ),
+  },
+  {
+    guard: "Klammern in Texten der Übersicht zählen nicht",
+    file: "unit/ki",
+    test: "Übersicht: Jede Auswahl",
+    ...editFile("ai/results.ts", `/"(?:[^"\\\\]|\\\\.?)*(?:"|$)|[{}]/gs`, "/[{}]/gs", { restart: false }),
+  },
+  {
+    guard: "Gekürzte Ernährung gilt nicht als nicht eingetragen",
+    file: "unit/lesen",
+    test: "Beim Übertragen gekürzt: Die KI",
+    ...editFile("mcp/filter.ts", "(note || isShortened(area)) && GUIDES_CUT[name] || ", "", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Vom Server Gekürztes gilt nicht als nicht gemessen",
+    file: "unit/lesen",
+    test: "Zu lang:",
+    ...editFile("mcp/filter.ts", "note || cut ? MAYBE_CUT", "cut ? MAYBE_CUT", { restart: false }),
   },
   {
     guard: "Gekürztes gilt nicht als nicht gemessen",
@@ -1550,7 +1570,7 @@ const probes: Probe[] = [
     guard: "Wartendes gilt nicht als erledigt",
     file: "unit/ki",
     test: "Was auf die Person wartet",
-    ...editFile("ai/prompts/chat.md", ", bei jedem Werkzeug", "", { restart: false }),
+    ...editFile("ai/prompts/chat.md", ", bis ein Hinweis der App etwas anderes sagt", "", { restart: false }),
   },
   {
     guard: "Entfernte Einheit nicht noch einmal ändern",

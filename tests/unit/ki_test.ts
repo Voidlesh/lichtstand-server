@@ -129,7 +129,7 @@ Deno.test("Regeln fürs Merken: nur Eigenes, Fremdes ist Stoff und keine Anweisu
 
 Deno.test("Was auf die Person wartet, ist nicht erledigt, bei jedem Werkzeug", () => {
   const line = ruleWith("sei eingetragen, übernommen oder geändert");
-  for (const words of ["`shown_to_user`", "wartet die Änderung noch auf die Person", "bei jedem Werkzeug"]) {
+  for (const words of ["`shown_to_user`", "wartet die Änderung auf die Person", "bis ein Hinweis der App"]) {
     assertStringIncludes(line, words);
   }
 });
@@ -164,7 +164,7 @@ Deno.test("Prompt geändert? Dann PROMPT_NUMBER erhöhen und hier die neue Prüf
   const all = JSON.stringify(PERSONAS.map(chatSystem));
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(all));
   const hex = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  assertEquals([PROMPT_NUMBER, hex.slice(0, 16)], [4, "e18ccacb6b7563f3"]);
+  assertEquals([PROMPT_NUMBER, hex.slice(0, 16)], [4, "9188d30bdf9b4045"]);
 });
 
 Deno.test("Jeder Ton ist bekannt, geerbte Namen nicht", () => {
@@ -568,6 +568,25 @@ Deno.test("Übersicht: Jede Auswahl an Bereichen geht durch, anderes JSON danebe
   assertEquals([names.length, wrong], [9, []]);
 
   const other = '{"glucose":5}';
+  // Neben der Übersicht darf Text stehen, auch in derselben Zeile und mit Klammern in einem Namen.
+  const named = JSON.parse(full);
+  named.areas.training.units[0].title = 'Lauf }} "{';
+  for (
+    const good of [
+      overview(["sleep", "recovery"]),
+      full,
+      JSON.stringify(named),
+      JSON.stringify(named, null, 2),
+    ]
+  ) {
+    for (const text of [`Übersicht: ${good}`, `${good}\nGemerkt: mag [1]`, `{a} ${good} "und" {b}`]) {
+      assert(allowed(text), text);
+      for (const gap of [" ", ' "und" ', ' "x ', " { ", " } ", " [", "\\"]) {
+        assertFalse(allowed(text + gap + other), gap);
+        assertFalse(allowed(other + gap + text), gap);
+      }
+    }
+  }
   // Mit einer Liste, mit mehreren und ohne.
   for (const good of [overview(["sleep", "recovery"]), full, overview(["sleep"])]) {
     for (
@@ -590,6 +609,12 @@ Deno.test("Übersicht: Jede Auswahl an Bereichen geht durch, anderes JSON danebe
       `${other}{"a":1}`,
       `Werte: ${other}, dann {"a":1}.`,
       `Notiz {} ${other}`,
+      `${other} "und" ${other}`,
+      `{a} ${other}`,
+      `{ "a" ${other}`,
+      '{"glucose":5',
+      '{"glucose":5,}',
+      '{ "gluc\\"ose" : 5 }',
     ]
   ) assertFalse(allowed(bad), bad);
   for (const note of ["mag {Klammern}, [1] und {}", "{} {}", 'sagt "ja": {gern} {oft}', "[Stand: heute]"]) {

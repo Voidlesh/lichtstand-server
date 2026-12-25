@@ -35,27 +35,31 @@ function isOverview(value: unknown, contract: Contract, hidden: Set<string>): bo
   return schema !== undefined && fits(value, schema, hidden);
 }
 
-/** Das JSON in einem Ausschnitt. Mehrere Objekte mit Text dazwischen zählen einzeln, `{}` in einer Notiz zählt nicht. */
-function jsonIn(part: string): unknown[] {
-  const one = parsed(part);
-  if (one !== undefined) return [one];
-  const several = parsed(`[${part.replace(/\}[^{}"]*\{/g, "},{")}]`) as unknown[] | undefined;
-  return several?.filter((value) => JSON.stringify(value) !== "{}") ?? [];
+/** So beginnt ein JSON-Objekt mit mindestens einem Feld. `{Klammern}`, `{}` und `[1]` in einer Notiz sind nur Text. */
+const OBJECT = /\{\s*"(?:[^"\\]|\\.)*"\s*:/s;
+
+/** Das Objekt am Anfang, bis zu seiner schließenden Klammer. Klammern in Texten zählen nicht mit. */
+function firstObject(text: string): string {
+  let depth = 0;
+  for (const { 0: token, index } of text.matchAll(/"(?:[^"\\]|\\.?)*(?:"|$)|[{}]/gs)) {
+    if (token === "{") depth++;
+    if (token === "}" && --depth === 0) return text.slice(0, index + 1);
+  }
+  return text;
 }
 
 /**
- * Textblock der App vor der ersten Frage. JSON darin, als ganzer Block oder in einer Zeile, muss die Übersicht
- * sein. JSON ohne Feldnamen („[1]“ in einer Notiz) ist nur Text.
+ * Textblock der App vor der ersten Frage. Jedes JSON-Objekt darin muss die Übersicht sein, egal was daneben steht.
+ * Was nur so beginnt und kein gültiges JSON ist, wird auch abgelehnt.
  */
 export function isAllowedContext(text: string, contracts: Contract[]): boolean {
   const hidden = hiddenIn(contracts);
   const overview = (value: unknown) => contracts.some((contract) => isOverview(value, contract, hidden));
-  // Zuerst als Ganzes: Eine einzelne Liste in der Übersicht sähe unten aus wie JSON für sich.
-  if (overview(parsed(text))) return true;
-  return [text, ...text.split("\n")].every((part) =>
-    ["{}", "[]"].every(([open, close]) => {
-      const json = part.slice(part.indexOf(open!), part.lastIndexOf(close!) + 1);
-      return !/"\s*:/.test(json) || jsonIn(json).every(overview);
-    })
-  );
+  let rest = text;
+  for (let start = rest.search(OBJECT); start >= 0; start = rest.search(OBJECT)) {
+    const object = firstObject(rest.slice(start));
+    if (!overview(parsed(object))) return false;
+    rest = rest.slice(start + object.length);
+  }
+  return true;
 }

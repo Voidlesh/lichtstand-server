@@ -3,6 +3,8 @@ import {
   assert,
   assertEquals,
   assertFalse,
+  assertMatch,
+  assertNotMatch,
   assertRejects,
   assertStringIncludes,
   assertThrows,
@@ -239,7 +241,10 @@ Deno.test("Kopie in Schema 1: Jedes Werkzeug liest sie weiter", () => {
   }
 });
 
-const CUT = "Ältere Einträge können fehlen. Das heißt nicht, dass damals nichts gemessen wurde.";
+const CUT =
+  "Ältere Einträge können fehlen. Das heißt nicht, dass damals nichts gemessen oder eingetragen wurde.";
+/** Behauptet, ein fehlender Wert sei nie da gewesen. */
+const NEVER_THERE = /nicht (gemessen|eingetragen|erfasst)|nichts (gemessen|eingetragen)/;
 
 Deno.test("Beim Übertragen gekürzt: Die KI erfährt es bei jedem Werkzeug, in der Übersicht mit dem Bereich", () => {
   const args = { from: "2026-06-01", to: "2026-06-17" };
@@ -247,7 +252,7 @@ Deno.test("Beim Übertragen gekürzt: Die KI erfährt es bei jedem Werkzeug, in 
     if (!area || id === "search_exercises") continue;
     const cut = answer(id, args, [area, stored(area, { is_shortened: true })]);
     assertEquals(cut.note, `Beim Übertragen gekürzt: ${CUT}`, id);
-    assertFalse(cut.guide.includes("nicht gemessen"), id);
+    assertNotMatch(JSON.stringify({ ...cut, note: "" }), NEVER_THERE, id);
     for (const change of [{}, { is_shortened: false }]) {
       const whole = answer(id, args, [area, stored(area, change)]);
       assertFalse("note" in whole, id);
@@ -255,7 +260,7 @@ Deno.test("Beim Übertragen gekürzt: Die KI erfährt es bei jedem Werkzeug, in 
     }
   }
   const cut = { is_shortened: true };
-  const { note } = answer(
+  const { note, guide } = answer(
     "get_overview",
     {},
     ["sleep", stored("sleep")],
@@ -263,6 +268,10 @@ Deno.test("Beim Übertragen gekürzt: Die KI erfährt es bei jedem Werkzeug, in 
     ["training", stored("training", cut)],
   );
   assertEquals(note, `Beim Übertragen gekürzt bei nutrition, training: ${CUT}`);
+  assertNotMatch(guide, NEVER_THERE);
+  assertStringIncludes(guide, "heißt nicht gefastet");
+  const whole = answer("get_nutrition", args, ["nutrition", stored("nutrition")]);
+  assertStringIncludes(whole.guide, "Ein Tag ohne kcal wurde nicht eingetragen");
 });
 
 Deno.test("Beim Übertragen gekürzt: Fehlen die Kraftwerte, ist das keine leere Liste", () => {
@@ -381,6 +390,13 @@ Deno.test("Zu lang: Die ältesten Tage fallen ganz weg, und die KI erfährt es",
   assertStringIncludes(note, `Tage vor ${data.days[0].date} fehlen`);
   // Schon beim Übertragen gekürzt: Beide Hinweise stehen da.
   assert(note.endsWith(` Beim Übertragen gekürzt: ${CUT}`), note);
+  // Kürzt nur der Server, gilt für die fehlenden Tage dasselbe.
+  const whole = answer("get_nutrition", { from: "2026-03-18", to: "2026-06-17" }, [
+    "nutrition",
+    stored("nutrition", { days }),
+  ]);
+  assertMatch(whole.note, /^Gekürzt: Tage vor \S+ fehlen hier\. Frag sie in einem eigenen Zeitraum ab\.$/);
+  assertNotMatch(whole.guide, NEVER_THERE);
 });
 
 Deno.test("Fremder Text: Steuerzeichen werden zu Leerzeichen, Namen stehen nur in data", () => {
