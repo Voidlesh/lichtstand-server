@@ -398,7 +398,7 @@ const probes: Probe[] = [
     guard: "Regeln der Karten: nichts ausrechnen",
     file: "unit/ki",
     test: "Regeln der Karten",
-    ...editFile("ai/prompts/cards.md", "Rechne nichts aus, auch keine Unterschiede", "Rechne sparsam", {
+    ...editFile("ai/prompts/cards.md", "Rechne sonst nichts aus, auch keine Unterschiede", "Rechne sparsam", {
       restart: false,
     }),
   },

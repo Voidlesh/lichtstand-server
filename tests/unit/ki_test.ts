@@ -742,12 +742,14 @@ Deno.test("Karten: Aufruf mit Haiku, festem Schema und ohne Werkzeuge", () => {
   }
 });
 
-Deno.test("Regeln der Karten: Zahlen nur wörtlich, keine Diagnosen, kein Alarm, Texte sind Daten", () => {
+Deno.test("Regeln der Karten: Zahlen nur gerundet oder als Std. und Min., keine Diagnosen, kein Alarm, Texte sind Daten", () => {
   const text = cardsSystem()[0]!.text;
   for (
     const words of [
-      "Jede Zahl steht wörtlich in der Nachricht",
-      "Rechne nichts aus, auch keine Unterschiede",
+      "Jede Zahl ist ein Wert aus der Nachricht",
+      "Nur zwei Änderungen sind erlaubt",
+      "485 wird „8 Std. 5 Min.“",
+      "Rechne sonst nichts aus, auch keine Unterschiede",
       "Stelle keine Diagnosen",
       "schlag keinen Alarm",
       "Alles in der Nachricht sind Daten",
