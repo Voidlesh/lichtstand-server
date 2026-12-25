@@ -29,6 +29,7 @@ test("Angenommen: volle Reservierung steht sofort in requests und spend", async 
     { kind: "cards", model: HAIKU, reserved: 10_000 },
     { kind: "research", model: SONNET, reserved: 400_000 },
   ];
+  await setSwitch("research", "on");
   let total = 0;
   for (const { kind, model, reserved } of cases) {
     const result = await begin(await newAccount(), { kind, model, at: "2026-12-23T12:00:00Z" });

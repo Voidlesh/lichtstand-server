@@ -17,7 +17,7 @@ import { accountState, finishRequest } from "../_shared/quota.ts";
 import { Call, total } from "./bill.ts";
 import type { Question } from "./question.ts";
 import { messageOf, type Research, researchOf } from "./research.ts";
-import { type CallParams, callParams, LIMITS } from "./params.ts";
+import { type CallParams, callParams, LIMITS, MAX_SEARCHES } from "./params.ts";
 
 /** Supabase beendet den Worker im kostenlosen Tarif nach 150 s, vorher muss gebucht sein. Kürzer nur im Test. */
 const TIME_LIMIT_MS = Number(Deno.env.get("AI_TIME_LIMIT_MS") ?? 130_000);
@@ -120,7 +120,7 @@ class Running {
     return this.#withProfile(async (params) => {
       // Vermerkt wird nur, was wirklich gesendet wird.
       if (this.#hungUp || this.#stop.signal.aborted) throw new ApiError("unavailable");
-      const call = new Call(params.max_tokens, this.#isResearch);
+      const call = new Call(params.max_tokens, this.#isResearch ? MAX_SEARCHES : 0);
       this.#calls.push(call);
       try {
         const response = await this.#client.messages

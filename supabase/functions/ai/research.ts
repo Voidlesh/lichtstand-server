@@ -8,7 +8,12 @@ export interface Research {
   paragraphs: string[];
   sources: { title?: string; url: string }[];
   is_cut: boolean;
+  /** Claude hat auf Hilfe verwiesen. Das gilt auch, wenn der Text ohne Quelle wegfällt. */
+  needs_help?: true;
 }
+
+/** Der Notruf und die TelefonSeelsorge, so wie research.md sie nennt, auch anders gegliedert. */
+const HELP = /(?<![\d.,])112(?![\d]|[.,]\d)|telefonseelsorge|0800[\s/-]*111[\s/-]*0[\s/-]*(111|222)/i;
 
 /** Setzt die Ereignisse eines vollständigen Stroms mit dem Paket von Anthropic zur Nachricht zusammen. */
 export async function messageOf(events: string[]): Promise<Anthropic.Message> {
@@ -33,6 +38,9 @@ export function researchOf(content: Anthropic.ContentBlock[], hasEnd: boolean, f
     return items.slice(0, maxItems);
   };
 
+  const own = content.filter((block) => block.type === "text").map(({ text }) => text).join("");
+  const help = HELP.test(own) ? { needs_help: true as const } : {};
+
   // Davor steht nur, was Claude suchen will.
   const results = content.filter((block) => block.type === "web_search_tool_result");
   const texts = content.slice(content.lastIndexOf(results.at(-1)!) + 1).filter((block) =>
@@ -47,8 +55,11 @@ export function researchOf(content: Anthropic.ContentBlock[], hasEnd: boolean, f
     else if (!titles.has(citation.url)) titles.set(citation.url, citation.title);
   }
   if (titles.size === 0) {
-    if (results.some((block) => !Array.isArray(block.content))) throw new ApiError("unavailable");
-    return { paragraphs: [], sources: [], is_cut: isCut };
+    // Der Hinweis auf Hilfe geht auch einer gescheiterten Suche vor.
+    if (!help.needs_help && results.some((block) => !Array.isArray(block.content))) {
+      throw new ApiError("unavailable");
+    }
+    return { paragraphs: [], sources: [], is_cut: isCut, ...help };
   }
 
   const paragraphs = texts.map(({ text }) => text).join("").split(/[\r\n]+/).map((line) => line.trim())
@@ -57,11 +68,16 @@ export function researchOf(content: Anthropic.ContentBlock[], hasEnd: boolean, f
     paragraphs: first(paragraphs, limits.paragraphs!)
       .map((line) => shortened(line, limits.paragraphs!.items!)),
     sources: first([...titles], limits.sources!).map(([url, title]) => {
-      const name = shortened(title?.trim() ?? "", source.title!);
+      const name = shortened(plain(title ?? ""), source.title!);
       return name === "" ? { url } : { title: name, url };
     }),
   };
-  return { ...result, is_cut: isCut };
+  return { ...result, is_cut: isCut, ...help };
+}
+
+/** Titel sind fremder Text: ohne Steuer-, Richtungs- und andere versteckte Zeichen. */
+function plain(title: string): string {
+  return title.replace(/[\p{C}\s]+/gu, " ").trim();
 }
 
 function isHttps(url: string): boolean {

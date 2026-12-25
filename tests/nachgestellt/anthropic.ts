@@ -33,6 +33,8 @@ export type Reply =
     content?: Block[];
     stop?: string;
     usage?: Partial<Usage>;
+    /** Endzahlen in `message_delta`, wo sie von `usage` abweichen: Bei einer Suche steigt die Eingabe. */
+    finalUsage?: Partial<Usage>;
     /** So viele ms kommt vor `message_start` nur `ping`. */
     startAfter?: number;
     /** So viele ms dauert jede Suche. */
@@ -270,7 +272,8 @@ async function* events(body: Json, reply: Extract<Reply, { content?: Block[] }>)
     type: "message_delta",
     delta: { stop_reason: reply.stop ?? "end_turn", stop_sequence: null },
     usage: {
-      output_tokens: usage.output_tokens,
+      ...usage,
+      ...reply.finalUsage,
       server_tool_use: web_search_requests === undefined
         ? null
         : { web_search_requests, web_fetch_requests: 0 },

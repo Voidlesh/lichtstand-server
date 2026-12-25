@@ -434,7 +434,7 @@ const probes: Probe[] = [
     guard: "Recherche: höchstens drei Suchen",
     file: "unit/recherche",
     test: "Nach der Migration aus",
-    ...editFile("ai/params.ts", "max_uses: 3", "max_uses: 8", { restart: false }),
+    ...editFile("ai/params.ts", "MAX_SEARCHES = 3", "MAX_SEARCHES = 8", { restart: false }),
   },
   {
     guard: "Recherche: Suchen werden gebucht",
@@ -446,13 +446,15 @@ const probes: Probe[] = [
     guard: "Recherche: Abriss lässt die Reservierung stehen",
     file: "unit/recherche",
     test: "Reißt der Strom ab",
-    ...editFile("ai/bill.ts", "if (this.searches) return null;", "", { restart: false }),
+    ...editFile("ai/bill.ts", "if (this.maxSearches > 0) return null;", "", { restart: false }),
   },
   {
     guard: "Recherche: Treffer ohne Zahl der Suchen gelten nicht als kostenlos",
     file: "unit/recherche",
     test: "Reißt der Strom ab",
-    ...editFile("ai/bill.ts", "this.#searches !== null || !this.#hasResults", "true", { restart: false }),
+    ...editFile("ai/bill.ts", "return this.#hasResults && this.#searches === null;", "return false;", {
+      restart: false,
+    }),
   },
   {
     guard: "Recherche: Text nur hinter der letzten Suche",
@@ -471,6 +473,28 @@ const probes: Probe[] = [
     file: "unit/recherche",
     test: "Ohne https-Quelle",
     ...editFile("ai/research.ts", "if (titles.size === 0) {", "if (titles.size < 0) {", { restart: false }),
+  },
+  {
+    guard: "Recherche: Hinweis auf Hilfe bleibt auch ohne Quelle",
+    file: "unit/recherche",
+    test: "Recherche: Verweis auf 112",
+    ...editFile("ai/research.ts", "is_cut: isCut, ...help };\n  }", "is_cut: isCut };\n  }", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Recherche: Titel ohne Richtungszeichen",
+    file: "unit/recherche",
+    test: "Text nur hinter der letzten Suche",
+    ...editFile("ai/research.ts", "[\\p{C}\\s]+", "\\s+", { restart: false }),
+  },
+  {
+    guard: "Recherche: Endzahlen der Eingabe werden gebucht",
+    file: "unit/recherche",
+    test: "ein einziges Ereignis",
+    ...editFile("ai/bill.ts", "input: usage.input_tokens ?? this.#input.input", "input: this.#input.input", {
+      restart: false,
+    }),
   },
   {
     guard: "Recherche: abgelehnt ist keine Antwort",

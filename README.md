@@ -25,6 +25,7 @@ Was eine Anfrage an die KI kostet:
 | App legt auf, Zeitgrenze (130 s) oder Abriss mitten in der Antwort | gemeldete Eingabe und Höchstlänge der Ausgabe |
 | keine Meldung von Anthropic | die Reservierung bleibt stehen |
 | Recherche: fertig, abgelehnt, zu lang oder aufgelegt | die gemeldeten Zahlen und 0,01 $ je Suche |
+| Recherche: Zahl der Suchen fehlt | die gemeldeten Token und drei Suchen |
 | Recherche: Zeitgrenze oder Abriss | die Reservierung bleibt stehen, wie viel Claude gelesen hat, meldet dann niemand |
 
 Dass die App aufgelegt hat, merkt der Server erst beim nächsten Ereignis. Anthropic schickt auch beim Nachdenken laufend `ping`. Fehlen dann noch die ersten Zahlen, wartet er höchstens 5 s darauf und bricht erst danach ab. Eine Recherche läuft nach dem Auflegen zu Ende, damit ihre Kosten feststehen, wird aber nicht mehr fortgesetzt.
@@ -105,7 +106,7 @@ Was die App dabei beachten muss:
 Werkzeuge, Schema der Mahlzeit und Beispiele kommen aus `Vertrag/` im [App-Repo](https://github.com/voidorga/lichtstand-app) und werden hier nie von Hand geändert:
 
 ```bash
-deno task vertrag <Commit>      # holt die Kopie nach vertrag/<Nummer>/, behält die letzten vier Nummern
+deno task vertrag <Commit>      # holt die Kopie nach vertrag/<Nummer>/, behält die letzten sieben Nummern
 deno task vertrag --pruefen     # Kopie gleich wie im Commit aus vertrag/STAND und wie auf main der App
 deno task stand                 # läuft in der CI: dasselbe, und dass eine Abweichung wirklich auffällt
 ```
@@ -130,7 +131,7 @@ Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Num
 
 - Claude sucht höchstens dreimal (`web_search_20250305`). Macht es eine Pause (`pause_turn`), geht es einmal weiter.
 - Die Antwort kommt als ein einziges Ereignis `lichtstand` mit `answer`, ohne Fassung. Bis dahin hält alle 10 s ein `: ping` die Verbindung offen.
-- Text zählt nur hinter der letzten Suche, Quellen kommen nur aus seinen Zitaten und nur mit `https`. Ohne Quelle bleiben beide Listen leer. Alle Grenzen stehen im Vertrag, was dadurch wegfällt, macht `is_cut` wahr.
+- Text zählt nur hinter der letzten Suche, Quellen kommen nur aus seinen Zitaten und nur mit `https`. Ohne Quelle bleiben beide Listen leer. Verweist Claude irgendwo auf die 112 oder die TelefonSeelsorge, steht trotzdem `needs_help: true` dabei, und die App zeigt ihren Hilfeblock. Alle Grenzen stehen im Vertrag, was dadurch wegfällt, macht `is_cut` wahr.
 - Der Schalter `research` steht nach der Migration auf `off`. Dann kommt 503 `research_off`, bevor etwas gebucht oder gesendet ist.
 - Die Reservierung von 0,40 $ deckt drei Suchen und zwei volle Aufrufe, solange die Treffer einer Suche höchstens 16 000 Token lang sind. Diese Länge ist angenommen, die Anleitung nennt keine (Handprüfung 23).
 
@@ -156,6 +157,8 @@ Kein Test ruft die echte KI auf. Anthropic spielt [tests/nachgestellt/anthropic.
 Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`) und `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas` und `delete from changes`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests.
 
 Veröffentlicht wird mit `supabase functions deploy --use-api` (CLI 3.8.0, ohne Docker). Am 25.12.2026 gingen so alle fünf Functions, samt der Regeln in `ai/prompts/*.md`. Die [Anleitung](https://supabase.com/docs/guides/functions/limits) sagt dagegen, dass solche Dateien damit nicht mitkommen. Deshalb danach jedes Mal `POST /functions/v1/ai` ohne Token aufrufen: 401 `unauthorized` ist richtig. Kommt 5xx, `ai` mit `--use-docker` neu veröffentlichen. Zur Größe: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
+
+Immer erst `supabase db push`, dann `functions deploy`. Umgekehrt träfen neue Functions auf alte Tabellen: Ohne Migration 0009 prüft zum Beispiel niemand den Schalter `research`, und Suchen würden nicht gebucht.
 
 Zwei Fallen am echten Projekt:
 
@@ -204,7 +207,7 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 20. `POST /connect/claim` mit fremdem `Origin`: Die Antwort trägt `access-control-allow-origin` nur mit unserer Seite. Lokal überschreibt das Gateway die Kopfzeile mit `*`.
 21. Die Functions laufen in `eu-central-1` (`x-sb-edge-region` in der Antwort), sonst `forceFunctionRegion=eu-central-1` an die Adresse hängen. Vorsicht: Claude verlangt, dass `resource` genau der eingegebenen Adresse entspricht ([Anleitung](https://claude.com/docs/connectors/building/authentication)). Mit dem Zusatz passen `resource` und `aud` nicht mehr, dann muss auch `mcp_url` dazu passen, und der ganze Weg ist neu zu prüfen.
 22. Mit Claude und ChatGPT je eine Änderung mit Schreibrecht: Sie meldet „wartet auf das iPhone“ und behauptet nicht, es sei erledigt. Nach dem Entzug des Rechts verschwinden die Werkzeuge, spätestens in einem neuen Gespräch.
-23. Bevor `research` auf `on` geht: In der Claude Console ist die Websuche erlaubt, sonst antwortet Anthropic mit 400 und die App bekommt `unavailable`. Danach mit Zustimmung des Betreibers drei Recherchen: In `requests` steht `searches` wie in der Console, und `input` bleibt unter 150 000.
+23. Bevor `research` auf `on` geht: In der Claude Console ist die Websuche erlaubt, sonst antwortet Anthropic mit 400 und die App bekommt `unavailable`. Danach mit Zustimmung des Betreibers drei Recherchen: In `requests` steht `searches` wie in der Console, und `input`, `cache_write` und `cache_read` bleiben zusammen unter 150 000.
 
 Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.
 

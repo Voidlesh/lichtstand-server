@@ -12,8 +12,13 @@ export class Call {
   #searches: number | null = null;
   #hasResults = false;
 
-  /** `searches`: Der Aufruf darf im Netz suchen. */
-  constructor(readonly maxOutput: number, readonly searches = false) {}
+  /** `maxSearches`: so oft darf der Aufruf im Netz suchen. */
+  constructor(readonly maxOutput: number, readonly maxSearches = 0) {}
+
+  /** Es gab Treffer oder Fehler der Suche, aber keine Zahl dazu. */
+  get isMissingSearches(): boolean {
+    return this.#hasResults && this.#searches === null;
+  }
 
   get hasInput(): boolean {
     return this.#input !== null;
@@ -53,17 +58,19 @@ export class Call {
 
   usage(): Usage | null {
     if (this.#refused) return NOTHING;
-    const isCounted = this.#searches !== null || !this.#hasResults;
-    if (this.#input && this.#output !== null && isCounted) {
+    if (this.#input && this.#output !== null) {
       return { ...this.#input, output: this.#output, searches: this.#searches ?? 0 };
     }
     // Wie viele Treffer das Modell bis zum Abbruch gelesen hat, meldet niemand: Die Reservierung bleibt stehen.
-    if (this.searches) return null;
+    if (this.maxSearches > 0) return null;
     return usageAfterAbort(this.#input, this.maxOutput);
   }
 }
 
-/** Summe aller Aufrufe. Ist einer unbekannt, `null`: Dann bleibt die Reservierung stehen. */
+/**
+ * Summe aller Aufrufe. Ist einer unbekannt, `null`: Dann bleibt die Reservierung stehen. Fehlt nur die Zahl der
+ * Suchen, gilt die höchste erlaubte. Sie zählt für alle Aufrufe zusammen.
+ */
 export function total(calls: Call[]): Usage | null {
   let sum = NOTHING;
   for (const call of calls) {
@@ -77,5 +84,9 @@ export function total(calls: Call[]): Usage | null {
       searches: sum.searches + usage.searches,
     };
   }
-  return sum;
+  const assumed = Math.max(
+    0,
+    ...calls.filter((call) => call.isMissingSearches).map((call) => call.maxSearches),
+  );
+  return { ...sum, searches: Math.max(sum.searches, assumed) };
 }

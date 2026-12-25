@@ -7,6 +7,9 @@ import type { Question } from "./question.ts";
 
 export type CallParams = Omit<Anthropic.MessageCreateParamsNonStreaming, "stream">;
 
+/** Je Recherche, auch über eine Pause hinweg: So zählt Anthropic `max_uses`. */
+export const MAX_SEARCHES = 3;
+
 /**
  * `maxInput` in Token. Unterhalb von `countFromBytes` ist die Grenze sicher eingehalten: Kein Token ist kürzer
  * als ein Byte, dazu kommen höchstens rund 18 000 Token für Regeln, Werkzeuge und Fotos (sonst 4 000).
@@ -51,7 +54,7 @@ export function callParams(question: Question, { profile, pseudonym }: Attributi
       system: researchSystem(),
       messages: question.messages,
       // Die Grundfassung: Neuere filtern mit eigenem Code, den es für eine kurze Frage nicht braucht.
-      tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 3 }],
+      tools: [{ type: "web_search_20250305", name: "web_search", max_uses: MAX_SEARCHES }],
       output_config: { effort: "low" },
       ...attribution,
     };

@@ -140,7 +140,9 @@ Deno.test("Recherche: genau drei Felder, sonst nichts, und nur ab dem Vertrag, d
 });
 
 Deno.test("Recherche: ein einziges Ereignis am Ende, in der Form des Vertrags, ohne Fassung", async () => {
-  const { events, last, booked, logged } = await research([{ content: GOOD, ...used(1) }]);
+  // Mit den Treffern liest Claude mehr, als am Anfang gemeldet ist.
+  const finalUsage = { input_tokens: 10_682 };
+  const { events, last, booked, logged } = await research([{ content: GOOD, finalUsage, ...used(1) }]);
   assertEquals([events[0], events[1]], [": start", ": ping"]);
   assertEquals(events.filter((event) => !event.startsWith(":")).length, 1);
   assert(events.at(-1)!.startsWith("event: lichtstand\n"));
@@ -153,7 +155,7 @@ Deno.test("Recherche: ein einziges Ereignis am Ende, in der Form des Vertrags, o
     },
     quota: { used: 0.18, resets_at: "x" },
   });
-  assertEquals(booked, usage(1));
+  assertEquals(booked, { ...usage(1), input: 10_682 });
   assertStringIncludes(logged, '"kind":"research"');
   assertFalse(/GEHEIM|example|Magnesium/.test(logged), logged);
 });
@@ -166,13 +168,13 @@ Deno.test("Recherche: Text nur hinter der letzten Suche, Quellen nur aus dessen 
     text("Das reicht noch nicht.", cites("https://dazwischen.example")),
     ...search("2"),
     text("Kleine Studien"),
-    text(" zeigen wenig.\n\n", cites(SOURCE, "Eins"), cites(other, null)),
+    text(" zeigen wenig.\n\n", cites(SOURCE, " \u202eEi\u200bns\n"), cites(other, null)),
     text("  \nMehr hilft nicht mehr.", cites(SOURCE, "Eins, noch einmal"), cites("http://offen.example")),
     text("", { type: "char_location", url: "https://anders.example" }),
   );
   assertEquals(result, {
     paragraphs: ["Kleine Studien zeigen wenig.", "Mehr hilft nicht mehr."],
-    sources: [{ title: "Eins", url: SOURCE }, { url: other }],
+    sources: [{ title: "Ei ns", url: SOURCE }, { url: other }],
     is_cut: false,
   });
 });
@@ -188,6 +190,29 @@ Deno.test("Recherche: Ohne https-Quelle bleibt auch der Text weg", async () => {
       [text("Davor.", cites(SOURCE)), ...search(), text("Danach.")],
     ]
   ) assertEquals(await answerOf(...content), empty);
+});
+
+Deno.test("Recherche: Verweis auf 112 oder TelefonSeelsorge ergibt needs_help, wo er auch steht", async () => {
+  // Dieselben Worte verlangt die Regel.
+  const rules = researchSystem()[0]!.text;
+  const hints = ["den Notruf 112", "TelefonSeelsorge unter 0800 111 0 111"];
+  for (const hint of hints) {
+    assertStringIncludes(rules, hint);
+    const alone = text(`Wähle ${hint}.`);
+    const empty = { paragraphs: [], sources: [], is_cut: false, needs_help: true };
+    for (const content of [[alone], [alone, ...search(), text("Ohne Zitat.")], [...failedSearch(), alone]]) {
+      assertEquals(await answerOf(...content), empty, hint);
+    }
+    const cited = await answerOf(alone, ...search(), text("Belegt.", cites(SOURCE)));
+    assertEquals([cited.paragraphs, cited.needs_help], [["Belegt."], true]);
+    assert(fits(cited, FORM), "needs_help steht im Vertrag");
+  }
+  for (const words of ["Ruf (112) an", "Notruf: 112.", "0800/1110111", "0800 111 0 222"]) {
+    assertEquals((await answerOf(text(words))).needs_help, true, words);
+  }
+  // Fremder Text zählt nicht, andere Zahlen auch nicht.
+  const page = text("In 1120 Fällen, 112,5 mg und 0,112 g.", cites(SOURCE, "Notruf 112"));
+  assertFalse("needs_help" in await answerOf(...search(), page));
 });
 
 Deno.test("Recherche: Alle Grenzen kommen aus dem Vertrag, was wegfällt, steht in is_cut", async () => {
@@ -267,8 +292,12 @@ Deno.test("Recherche: Reißt der Strom ab, bleibt die ganze Reservierung stehen,
       assertFalse(logged.includes("GEHEIM"));
     }
   }
-  // Treffer kamen, aber keine Zahl der Suchen.
-  assertEquals((await research([{ content: GOOD }])).booked, RESERVED);
+  // Treffer oder Fehler kamen, aber keine Zahl der Suchen: Die höchste erlaubte gilt, für beide Aufrufe zusammen.
+  assertEquals((await research([{ content: GOOD }])).booked, usage(3));
+  assertEquals((await research([{ content: failedSearch() }])).booked, usage(3));
+  const silent: Reply = { content: search(), stop: "pause_turn" };
+  assertEquals((await research([silent, { content: GOOD }])).booked, usage(3, 2));
+  assertEquals((await research([paused, { content: GOOD }])).booked, usage(3, 2));
   // Ohne Suche fehlt die Zahl zu Recht.
   assertEquals((await research([{ content: [text("Aus dem Kopf.")] }])).booked, usage(0));
 });
@@ -310,7 +339,7 @@ const prices = (model: string) =>
 
 Deno.test("Recherche: Nach der Migration aus, und die Reservierung deckt drei Suchen und zwei volle Aufrufe", () => {
   // Eingeschaltet wird sie von Hand.
-  assertStringIncludes(sql("0009_recherche"), "values ('research', 'off');");
+  assertStringIncludes(sql("0009_recherche"), "values ('research', 'off') ");
   const reserved = number(sql("0002_kontingent"), /\('research', 'claude-sonnet-5-6', (\d+)\)/);
   const each = number(sql("0009_recherche"), /search bigint not null default (\d+)/);
   const [input, output] = prices("claude-sonnet-5-6");
