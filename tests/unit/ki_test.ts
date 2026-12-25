@@ -7,6 +7,7 @@ import {
   isPersona,
   mealSystem,
   PROMPT_NUMBER,
+  researchSystem,
 } from "../../supabase/functions/ai/prompts.ts";
 import { checkQuestion } from "../../supabase/functions/ai/question.ts";
 import {
@@ -46,7 +47,7 @@ const accepted = (fn: () => unknown) => {
   }
 };
 
-/** Die neueste Fassung mit diesem Beispiel. Vertrag 6 entstand neben Vertrag 5 und hat dessen Neues noch nicht. */
+/** Die neueste Fassung mit diesem Beispiel. Vertrag 5, 6 und 7 entstanden nebeneinander und haben je nur ihr Neues. */
 const newestWith = (name: string) =>
   Math.max(
     ...NUMBERS.filter((number) =>
@@ -110,6 +111,7 @@ Deno.test("Regeln fragen nicht nach Zyklus und Laborwerten und verraten keine Nu
     rules.replace(line, "").replace(never, ""),
     ...PERSONAS.map((persona) => chatSystem(persona)[1]!.text),
     mealSystem()[0]!.text,
+    researchSystem()[0]!.text,
     cardsSystem()[0]!.text,
     ...NUMBERS.map((number) => JSON.stringify(assistantTools(contractOf(number)))),
   ].join("\n");
@@ -254,7 +256,7 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
   for (const number of NUMBERS) {
     const names = [...Deno.readDirSync(examples(number))].map(({ name }) => name)
       .filter((name) => name.startsWith("anfrage-"));
-    assertEquals(names.length, { 1: 2, 2: 6, 3: 7, 4: 7, 5: 9, 6: 9 }[number]);
+    assertEquals(names.length, { 1: 2, 2: 6, 3: 7, 4: 7, 5: 9, 6: 9, 7: 8 }[number]);
     for (const name of names) {
       const question = example(name, number);
       const { messages, contract } = checkQuestion(question);
@@ -263,7 +265,12 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
         question.kind === "cards" ? all.map((one) => JSON.parse(one.content[0].text)) : all;
       assertEquals(
         [content(messages), contract.aktionen.contract],
-        [content(question.messages), number],
+        [
+          question.kind === "research"
+            ? [{ role: "user", content: [{ type: "text", text: question.question }] }]
+            : content(question.messages),
+          number,
+        ],
         name,
       );
     }
@@ -280,6 +287,7 @@ Deno.test("Jede Fassung bekommt genau ihre Werkzeuge", () => {
   assertEquals(names(5).filter((name) => !names(4).includes(name)), checkIns);
   assertEquals(names(5).filter((name) => !checkIns.includes(name)), names(4));
   assertEquals(names(6).filter((name) => !names(4).includes(name)), ["get_calendar"]);
+  assertEquals(names(7).filter((name) => !names(4).includes(name)), ["suggest_research"]);
 });
 
 /** Neueste Fassung, in der ein Werkzeug anders heißt und zwei Ergebnisse eine andere Form haben. */
@@ -907,7 +915,7 @@ Deno.test("Kosten: Endzahlen, Abbruch, Ablehnung, Unbekanntes", () => {
   const done = new Call(6000);
   done.started(usage(10));
   done.ended(end(5));
-  assertEquals(total([done]), { input: 10, cache_write: 0, cache_read: 7, output: 5 });
+  assertEquals(total([done]), { input: 10, cache_write: 0, cache_read: 7, output: 5, searches: 0 });
 
   const corrected = new Call(6000);
   corrected.started(usage(10));
@@ -916,12 +924,12 @@ Deno.test("Kosten: Endzahlen, Abbruch, Ablehnung, Unbekanntes", () => {
 
   const cut = new Call(4000);
   cut.started(usage(10));
-  assertEquals(total([done, cut]), { input: 20, cache_write: 0, cache_read: 14, output: 4005 });
+  assertEquals(total([done, cut]), { input: 20, cache_write: 0, cache_read: 14, output: 4005, searches: 0 });
 
   const refused = new Call(6000);
   refused.refused();
-  assertEquals(total([refused]), { input: 0, cache_write: 0, cache_read: 0, output: 0 });
-  assertEquals(total([]), { input: 0, cache_write: 0, cache_read: 0, output: 0 });
+  assertEquals(total([refused]), { input: 0, cache_write: 0, cache_read: 0, output: 0, searches: 0 });
+  assertEquals(total([]), { input: 0, cache_write: 0, cache_read: 0, output: 0, searches: 0 });
 
   assertEquals(total([done, new Call(6000)]), null, "ein unbekannter Aufruf macht die Summe unbekannt");
 });

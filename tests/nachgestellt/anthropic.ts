@@ -9,6 +9,8 @@ export interface Usage {
   cache_creation_input_tokens: number;
   cache_read_input_tokens: number;
   output_tokens: number;
+  /** Suchen im Netz. Fehlt sie, meldet der Strom `null`. */
+  web_search_requests?: number;
 }
 
 export const USAGE: Usage = {
@@ -19,7 +21,9 @@ export const USAGE: Usage = {
 };
 
 export type Block =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; citations?: Json[] }
+  | { type: "server_tool_use"; id: string; name: string; input: Json }
+  | { type: "web_search_tool_result"; tool_use_id: string; content: Json[] | Json }
   | { type: "thinking"; thinking: string }
   | { type: "redacted_thinking"; data: string }
   | { type: "tool_use"; id: string; name: string; input: Json };
@@ -29,11 +33,13 @@ export type Reply =
     content?: Block[];
     stop?: string;
     usage?: Partial<Usage>;
-    /** Nach dem ersten Textstück: Strom endet, Verbindung reißt ab, es kommen nur noch `ping`, oder ein Fehler kommt als Ereignis. */
     /** So viele ms kommt vor `message_start` nur `ping`. */
     startAfter?: number;
+    /** So viele ms dauert jede Suche. */
+    searchFor?: number;
     /** Nach den Endzahlen reißt der Strom ab, `message_stop` fehlt. */
     withoutStop?: boolean;
+    /** Nach dem ersten Textstück: Strom endet, Verbindung reißt ab, es kommen nur noch `ping`, oder ein Fehler kommt als Ereignis. */
     then?: "end" | "break" | "hang" | { error: string; message: string };
   }
   | { status: number; type: string; message: string; error_code?: string }
@@ -162,7 +168,11 @@ async function objection(body: Json, counting: boolean): Promise<string | null> 
   if (format && format.type !== "json_schema") return "output_config.format.type";
   const wrongSchema = format && schemaObjection(format.schema);
   if (wrongSchema) return wrongSchema;
-  for (const { name, input_schema } of body.tools ?? []) {
+  for (const { type, name, input_schema, max_uses } of body.tools ?? []) {
+    if (type === "web_search_20250305") {
+      if (name !== "web_search" || !(max_uses > 0)) return `tools: ${name}`;
+      continue;
+    }
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name) || input_schema?.type !== "object") return `tools: ${name}`;
   }
 
@@ -192,14 +202,18 @@ async function objection(body: Json, counting: boolean): Promise<string | null> 
       }
     }
   }
-  return body.messages.at(-1).role === "user" ? null : "prefill is not supported";
+  // Nach `pause_turn` endet das Gespräch mit der angefangenen Antwort, sie muss Suchen enthalten.
+  const last = body.messages.at(-1);
+  const isPaused = tools.has("web_search") &&
+    last.content.some((block: Json) => block.type === "server_tool_use");
+  return last.role === "user" || isPaused ? null : "prefill is not supported";
 }
 
 const event = (name: string, data: Json) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 
 /** Zerlegt eine Antwort in Ereignisse, Text und Eingaben in zwei Stücken wie im echten Strom. */
 async function* events(body: Json, reply: Extract<Reply, { content?: Block[] }>): AsyncGenerator<string> {
-  const usage = { ...USAGE, ...reply.usage };
+  const { web_search_requests, ...usage } = { ...USAGE, ...reply.usage };
   yield event("message_start", {
     type: "message_start",
     message: {
@@ -222,10 +236,11 @@ async function* events(body: Json, reply: Extract<Reply, { content?: Block[] }>)
       event("content_block_delta", { type: "content_block_delta", index, delta: part });
     if (block.type === "text") {
       const half = Math.ceil(block.text.length / 2);
-      yield start({ type: "text", text: "" });
+      yield start({ type: "text", text: "", citations: null });
       yield delta({ type: "text_delta", text: block.text.slice(0, half) });
       if (reply.then) return;
       yield delta({ type: "text_delta", text: block.text.slice(half) });
+      for (const citation of block.citations ?? []) yield delta({ type: "citations_delta", citation });
       done.push(block);
     } else if (block.type === "thinking") {
       const before = [...body.messages, { role: "assistant", content: done }];
@@ -234,6 +249,11 @@ async function* events(body: Json, reply: Extract<Reply, { content?: Block[] }>)
       yield delta({ type: "thinking_delta", thinking: block.thinking });
       yield delta({ type: "signature_delta", signature });
       done.push({ ...block, signature });
+    } else if (block.type === "server_tool_use") {
+      yield start({ ...block, input: {} });
+      yield delta({ type: "input_json_delta", partial_json: JSON.stringify(block.input) });
+      await new Promise((resolve) => setTimeout(resolve, reply.searchFor ?? 0));
+      done.push(block);
     } else if (block.type === "tool_use") {
       const input = JSON.stringify(block.input);
       yield start({ ...block, input: {}, caller: { type: "direct" } });
@@ -249,7 +269,12 @@ async function* events(body: Json, reply: Extract<Reply, { content?: Block[] }>)
   yield event("message_delta", {
     type: "message_delta",
     delta: { stop_reason: reply.stop ?? "end_turn", stop_sequence: null },
-    usage: { output_tokens: usage.output_tokens },
+    usage: {
+      output_tokens: usage.output_tokens,
+      server_tool_use: web_search_requests === undefined
+        ? null
+        : { web_search_requests, web_fetch_requests: 0 },
+    },
   });
   if (!reply.withoutStop) yield event("message_stop", { type: "message_stop" });
 }
@@ -266,8 +291,14 @@ export class FakeAnthropic {
   /** Antwort auf count_tokens statt der gezählten Zahl. */
   countReply: { status: number; type: string } | "silent" | null = null;
   readonly received: Received[] = [];
-  #server = Deno.serve({ hostname: "0.0.0.0", port: PORT, onListen() {} }, (req) => this.#handle(req));
+  #server?: Deno.HttpServer;
   #release: (() => void)[] = [];
+
+  /** `false`: ohne Netz. Der Test reicht die Anfragen selbst an `handle` weiter. */
+  constructor(listens = true) {
+    if (!listens) return;
+    this.#server = Deno.serve({ hostname: "0.0.0.0", port: PORT, onListen() {} }, (req) => this.handle(req));
+  }
 
   to(path: string): Received[] {
     return this.received.filter((request) => request.path === path);
@@ -281,7 +312,7 @@ export class FakeAnthropic {
 
   async stop(): Promise<void> {
     this.#release.forEach((release) => release());
-    await this.#server.shutdown();
+    await this.#server?.shutdown();
   }
 
   #newProfile(): string {
@@ -290,7 +321,7 @@ export class FakeAnthropic {
     return id;
   }
 
-  async #handle(req: Request): Promise<Response> {
+  async handle(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
     const body = req.method === "POST" ? await req.json() : null;
     const received: Received = { method: req.method, path, headers: req.headers, body, aborted: false };

@@ -53,6 +53,7 @@ test("Jede Ablehnung einzeln, keine bucht etwas", async () => {
       await sql`update public.accounts set blocked = true where user_id = ${user}`;
       return await begin(user, { at });
     },
+    research_off: (user) => begin(user, { kind: "research", at }),
     model_not_allowed: (user) => begin(user, { model: HAIKU, at }),
     photo_limit: async (user) => {
       await book(user, day, 0, 29);
@@ -113,6 +114,20 @@ test("Schalter fehlt oder ist unlesbar: lieber zu als offen", async () => {
     await setSwitch(key, "20000000");
   }
   assertEquals(outcome(await begin(user)), "ok");
+});
+
+test("Recherche: nur mit eigenem Schalter, „KI aus“ geht vor, alles andere geht ohne ihn", async () => {
+  const user = await newAccount();
+  const research = async () => outcome(await begin(user, { kind: "research" }));
+  assertEquals([await research(), outcome(await begin(user))], ["research_off", "ok"]);
+  await setSwitch("research", "on");
+  assertEquals(await research(), "ok");
+  await setSwitch("ai", "off");
+  await setSwitch("research", "off");
+  assertEquals(await research(), "ai_off");
+  await setSwitch("ai", "on");
+  await sql`delete from public.switches where key = 'research'`;
+  assertEquals(await research(), "research_off", "fehlt der Schalter, ist sie aus");
 });
 
 test("Modell: nur erlaubte Paare, bei chat zählt die Stufe", async () => {

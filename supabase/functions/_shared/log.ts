@@ -14,7 +14,13 @@ type LogEvent =
   | "usage_missing";
 
 /** Wie eine Antwort der KI endete, wenn nicht mit einem Fehler von uns. */
-export type AnswerEnd = "complete" | "refusal" | "max_tokens" | "schema_enforcement_failed" | "hung_up";
+export type AnswerEnd =
+  | "complete"
+  | "refusal"
+  | "max_tokens"
+  | "schema_enforcement_failed"
+  | "pause_turn"
+  | "hung_up";
 
 const ERROR_TYPES = [
   "invalid_request_error",

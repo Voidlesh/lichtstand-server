@@ -40,6 +40,8 @@ export interface Contract {
       plan_units_per_call: number;
       undo_days: number;
     };
+    /** Ab Vertrag 7: Anfrage der App und das Ergebnis darauf. */
+    research?: { request: Schema; answer: Schema };
   };
   mahlzeit: Record<string, unknown>;
   /** Ab Vertrag 5. `limits` prüft die App, das Schema der KI kennt keine Längen. */

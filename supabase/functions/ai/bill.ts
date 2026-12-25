@@ -2,15 +2,18 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { type Usage, usageAfterAbort } from "../_shared/quota.ts";
 
-const NOTHING: Usage = { input: 0, cache_write: 0, cache_read: 0, output: 0 };
+const NOTHING: Usage = { input: 0, cache_write: 0, cache_read: 0, output: 0, searches: 0 };
 
 /** Ein Aufruf bei Anthropic. Solange nichts gemeldet ist, sind seine Kosten unbekannt. */
 export class Call {
-  #input: Omit<Usage, "output"> | null = null;
+  #input: Omit<Usage, "output" | "searches"> | null = null;
   #output: number | null = null;
   #refused = false;
+  #searches: number | null = null;
+  #hasResults = false;
 
-  constructor(readonly maxOutput: number) {}
+  /** `searches`: Der Aufruf darf im Netz suchen. */
+  constructor(readonly maxOutput: number, readonly searches = false) {}
 
   get hasInput(): boolean {
     return this.#input !== null;
@@ -35,6 +38,12 @@ export class Call {
       };
     }
     this.#output = usage.output_tokens;
+    this.#searches = usage.server_tool_use?.web_search_requests ?? null;
+  }
+
+  /** Im Strom kam das Ergebnis einer Suche. */
+  searched(): void {
+    this.#hasResults = true;
   }
 
   /** Anthropic hat abgelehnt, ohne dass das Modell lief. */
@@ -44,7 +53,12 @@ export class Call {
 
   usage(): Usage | null {
     if (this.#refused) return NOTHING;
-    if (this.#input && this.#output !== null) return { ...this.#input, output: this.#output };
+    const isCounted = this.#searches !== null || !this.#hasResults;
+    if (this.#input && this.#output !== null && isCounted) {
+      return { ...this.#input, output: this.#output, searches: this.#searches ?? 0 };
+    }
+    // Wie viele Treffer das Modell bis zum Abbruch gelesen hat, meldet niemand: Die Reservierung bleibt stehen.
+    if (this.searches) return null;
     return usageAfterAbort(this.#input, this.maxOutput);
   }
 }
@@ -60,6 +74,7 @@ export function total(calls: Call[]): Usage | null {
       cache_write: sum.cache_write + usage.cache_write,
       cache_read: sum.cache_read + usage.cache_read,
       output: sum.output + usage.output,
+      searches: sum.searches + usage.searches,
     };
   }
   return sum;

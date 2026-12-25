@@ -59,6 +59,18 @@ export const cards = (content: Json[] = briefing.content): Json => ({
   messages: [{ role: "user", content }],
 });
 
+/** Die neueste Fassung mit Recherche. */
+const WITH_RESEARCH = Math.max(
+  ...Object.entries(CONTRACTS).filter(([, held]) => "research" in held.aktionen).map(([number]) =>
+    Number(number)
+  ),
+);
+export const research = (question = "GEHEIM-frage: Hilft Magnesium beim Einschlafen?"): Json => ({
+  kind: "research",
+  contract: WITH_RESEARCH,
+  question,
+});
+
 export const send = (token: string, body: unknown, init: RequestInit = {}): Promise<Response> =>
   callFunction("ai", token, { method: "POST", body: JSON.stringify(body), ...init });
 

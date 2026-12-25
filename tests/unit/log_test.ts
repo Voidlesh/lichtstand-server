@@ -2,18 +2,7 @@ import { assertEquals } from "@std/assert";
 import { ApiError } from "../../supabase/functions/_shared/http.ts";
 import { handle } from "../../supabase/functions/_shared/serve.ts";
 import { log } from "../../supabase/functions/_shared/log.ts";
-
-async function captured(fn: () => unknown): Promise<string[]> {
-  const lines: string[] = [];
-  const original = console.log;
-  console.log = (...parts: unknown[]) => void lines.push(parts.join(" "));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return lines;
-}
+import { captured } from "./_protokoll.ts";
 
 Deno.test("Kennung wird gekürzt, unbekannte Felder fallen weg", async () => {
   const fields = { user: "12345678-aaaa-bbbb-cccc-000000000000", text: "GEHEIM-1" };

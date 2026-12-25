@@ -110,8 +110,9 @@ Deno.test("Beschreibungen: Der Satz zu shown_to_user steht beim Assistenten gena
     4: first,
     5: [...first, "save_routine", "undo_change", "save_check_in", "delete_check_in"],
     6: first,
+    7: first,
   };
-  for (const number of [3, 4, 5, 6]) {
+  for (const number of [3, 4, 5, 6, 7]) {
     for (const [name, text] of Object.entries(described(number))) {
       const expected = waiting[number]!.includes(name) ? 2 : 1;
       assertEquals(text.split(PROPOSED).length, expected, `${number} ${name}`);
@@ -131,8 +132,8 @@ Deno.test("Beschreibungen: Eine verbundene KI liest nichts, was nur für den Ass
   const openIn = (held: Contract) => toolsFor({ areas: ALL, write_areas: ALL }, held);
   const noted = (number: number) =>
     openIn(HELD[number]!).filter(({ assistant_note }) => assistant_note).length;
-  assertEquals([3, 4, 5, 6].map(noted), [0, 3, 8, 3]);
-  const open = [4, 5, 6].flatMap((number) => openIn(HELD[number]!));
+  assertEquals([3, 4, 5, 6, 7].map(noted), [0, 3, 8, 3, 3]);
+  const open = [4, 5, 6, 7].flatMap((number) => openIn(HELD[number]!));
   for (const action of open) {
     const tool = JSON.stringify(toolOf(action));
     assertFalse(tool.includes("shown_to_user"), action.id);
@@ -170,8 +171,8 @@ Deno.test("Beschreibungen: Ein neues Feld im Vertrag fällt auf, bevor jemand es
 });
 
 Deno.test("Beschreibungen: „bestätigt“ steht nur, wo die Person immer gefragt wird", () => {
-  /** Vertrag 4 verspricht es noch bei diesen dreien, Vertrag 5 nicht mehr. 6 entstand neben 5, auf Grundlage von 4. */
-  const early = [4, 6];
+  /** Vertrag 4 verspricht es noch bei diesen dreien, Vertrag 5 nicht mehr. 6 und 7 entstanden daneben, auf Grundlage von 4. */
+  const early = [4, 6, 7];
   const known = ["save_routine", "create_plan", "undo_change"];
   const wrong = (number: number, held: Contract) =>
     toolsFor({ areas: ALL, write_areas: ALL }, held).filter((action) =>

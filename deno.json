@@ -2,6 +2,7 @@
   "imports": {
     "@anthropic-ai/sdk": "npm:@anthropic-ai/sdk@1.25.0",
     "@anthropic-ai/sdk/core/streaming": "npm:@anthropic-ai/sdk@1.25.0/core/streaming",
+    "@anthropic-ai/sdk/lib/MessageStream": "npm:@anthropic-ai/sdk@1.25.0/lib/MessageStream",
     "@modelcontextprotocol/client": "npm:@modelcontextprotocol/client@2.6.0",
     "@modelcontextprotocol/server": "npm:@modelcontextprotocol/server@2.6.0",
     "@supabase/server/core": "npm:@supabase/server@1.10.0/core",

@@ -16,6 +16,7 @@ import { type Attribution, forgetUnknownProfile } from "../_shared/profile.ts";
 import { accountState, finishRequest } from "../_shared/quota.ts";
 import { Call, total } from "./bill.ts";
 import type { Question } from "./question.ts";
+import { messageOf, type Research, researchOf } from "./research.ts";
 import { type CallParams, callParams, LIMITS } from "./params.ts";
 
 /** Supabase beendet den Worker im kostenlosen Tarif nach 150 s, vorher muss gebucht sein. Kürzer nur im Test. */
@@ -23,6 +24,9 @@ const TIME_LIMIT_MS = Number(Deno.env.get("AI_TIME_LIMIT_MS") ?? 130_000);
 
 /** So lange wartet der Server nach dem Auflegen auf die ersten Zahlen, um genau statt mit der Reservierung zu buchen. */
 const HANG_UP_WAIT_MS = 5_000;
+
+/** Während Claude sucht, kommt von dort lange nichts. */
+const PING_MS = 10_000;
 
 interface Job {
   admin: Admin;
@@ -78,15 +82,26 @@ class Running {
     }, TIME_LIMIT_MS);
   }
 
+  /**
+   * Eine Recherche läuft zu Ende, auch wenn niemand mehr zuhört: Nur dann steht fest, wie viel sie gelesen hat, und
+   * gebucht wird das statt der ganzen Reservierung. Einen weiteren Aufruf gibt es danach nicht.
+   */
   hangUp(): void {
     this.#hungUp = true;
+    if (this.#isResearch) return;
     if (this.#calls.at(-1)?.hasInput) this.#stop.abort();
     else this.#hangUpTimer = setTimeout(() => this.#stop.abort(), HANG_UP_WAIT_MS);
   }
 
+  get #isResearch(): boolean {
+    return this.job.question.kind === "research";
+  }
+
   asError(caught: unknown): ApiError {
     if (this.#timedOut) return new ApiError("timeout");
-    return fromAnthropic(caught, this.job.question.revision);
+    const error = fromAnthropic(caught, this.job.question.revision);
+    // Eine Recherche hat keinen Verlauf, den die App erneuern könnte.
+    return this.#isResearch && error.code === "revision_changed" ? new ApiError("unavailable") : error;
   }
 
   /** Zählen ist kostenlos, aber langsam: nur wenn die Länge allein es nicht ausschließt. */
@@ -105,7 +120,7 @@ class Running {
     return this.#withProfile(async (params) => {
       // Vermerkt wird nur, was wirklich gesendet wird.
       if (this.#hungUp || this.#stop.signal.aborted) throw new ApiError("unavailable");
-      const call = new Call(params.max_tokens);
+      const call = new Call(params.max_tokens, this.#isResearch);
       this.#calls.push(call);
       try {
         const response = await this.#client.messages
@@ -149,15 +164,17 @@ class Running {
 
     let end: AnswerEnd = "complete";
     let error: ApiError | undefined;
+    let research: Research | undefined;
+    const ping = () => write(": ping\n\n");
     write(": start\n\n");
     try {
-      end = kind === "chat"
-        ? await this.#relay(first, send)
-        : await this.#whole(first, send, () => write(": ping\n\n"));
+      if (kind === "chat") end = await this.#relay(first, send);
+      else if (kind === "research") research = await this.#research(first, ping);
+      else end = await this.#whole(first, send, ping);
     } catch (caught) {
-      if (this.#hungUp) end = "hung_up";
-      else error = this.asError(caught);
+      error = this.asError(caught);
     }
+    if (this.#hungUp) [end, error] = ["hung_up", undefined];
 
     await this.book();
     log("answer", {
@@ -167,7 +184,11 @@ class Running {
       request_id: this.#anthropicId,
       user: this.job.userId,
     });
-    const last = error ? errorBody(error) : { type: "done", revision, ...await this.#quota() };
+    const last = error ? errorBody(error) : {
+      type: "done",
+      ...(research ? { answer: research } : { revision }),
+      ...await this.#quota(),
+    };
     send({ event: "lichtstand", data: JSON.stringify(last) });
     if (!this.#hungUp) controller.close();
   }
@@ -193,7 +214,10 @@ class Running {
       }
       if (event === "message_start") {
         call.started(JSON.parse(data).message.usage);
-        if (this.#hungUp) this.#stop.abort();
+        if (this.#hungUp && !this.#isResearch) this.#stop.abort();
+      }
+      if (event === "content_block_start") {
+        if (JSON.parse(data).content_block.type === "web_search_tool_result") call.searched();
       }
       if (event === "message_delta") {
         const { delta, usage } = JSON.parse(data) as Anthropic.RawMessageDeltaEvent;
@@ -225,10 +249,31 @@ class Running {
     }
     throw new ApiError("unavailable");
   }
+
+  /** Sammelt alles und gibt nur das Ergebnis heraus. Macht Claude eine Pause, geht es einmal weiter. */
+  async #research(first: Response, ping: () => void): Promise<Research> {
+    const { messages } = this.#params;
+    const content: Anthropic.ContentBlock[] = [];
+    ping();
+    const alive = setInterval(ping, PING_MS);
+    try {
+      for (const next of [() => Promise.resolve(first), () => this.call()]) {
+        const events: string[] = [];
+        const end = await this.#relay(await next(), ({ data }) => void events.push(data));
+        if (end === "refusal") throw new ApiError("refused");
+        content.push(...(await messageOf(events)).content);
+        const form = this.job.question.contract.aktionen.research!.answer;
+        if (end !== "pause_turn") return researchOf(content, end === "complete", form);
+        this.#params = { ...this.#params, messages: [...messages, { role: "assistant", content }] };
+      }
+    } finally {
+      clearInterval(alive);
+    }
+    throw new ApiError("unavailable");
+  }
 }
 
 function answerEnd(reason: string | null): AnswerEnd {
-  return reason === "refusal" || reason === "max_tokens" || reason === "schema_enforcement_failed"
-    ? reason
-    : "complete";
+  const known = ["refusal", "max_tokens", "schema_enforcement_failed", "pause_turn"] as const;
+  return known.find((one) => one === reason) ?? "complete";
 }

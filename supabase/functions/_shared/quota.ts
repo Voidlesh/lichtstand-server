@@ -18,6 +18,8 @@ export interface Usage {
   cache_write: number;
   cache_read: number;
   output: number;
+  /** Suchen im Netz, je Stück berechnet. */
+  searches: number;
 }
 
 /** Null, wenn es das Konto nicht gibt. */
@@ -65,6 +67,9 @@ export async function finishRequest(admin: Admin, requestId: string, usage: Usag
  * Strom abgebrochen, bevor die Endzahlen da waren: gemeldete Eingabe plus Höchstlänge der Ausgabe.
  * Hat die KI noch keine Eingabe gemeldet, `null` übergeben und nie Nullen einsetzen.
  */
-export function usageAfterAbort(reported: Omit<Usage, "output"> | null, maxOutput: number): Usage | null {
-  return reported && { ...reported, output: maxOutput };
+export function usageAfterAbort(
+  reported: Omit<Usage, "output" | "searches"> | null,
+  maxOutput: number,
+): Usage | null {
+  return reported && { ...reported, output: maxOutput, searches: 0 };
 }
