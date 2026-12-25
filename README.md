@@ -145,9 +145,12 @@ deno run -EN scripts/schalter.ts ai off           # KI aus, wirkt bei der nächs
 deno run -EN scripts/schalter.ts mcp off          # eigene KIs aus: Meldung „macht gerade Pause“, Trennen geht weiter
 deno run -EN scripts/schalter.ts mcp_url https://<Projekt>.supabase.co/functions/v1/mcp   # einmal, ohne bekommt keine KI ein Token
 deno run -EN scripts/konto-loeschen.ts            # Konten zeigen, mit Kennung löschen
+deno run -EN -R=vertrag scripts/live.ts <Projekt>.supabase.co   # nach jedem Veröffentlichen, braucht auch SUPABASE_PUBLISHABLE_KEY
 ```
 
 Die Seite zum Verbinden ist statisch und braucht kein Framework. `deno run -RW scripts/seite.ts https://<Projekt>.supabase.co <Ordner>` setzt die Adresse des Servers ein, der Ordner wird bei Vercel veröffentlicht. `site_url` in Supabase Auth ist der Ursprung der Seite, der Pfad `/verbinden` steht in [config.toml](supabase/config.toml).
+
+`live.ts` prüft das laufende Projekt mit einem Wegwerf-Konto und erfundenen Werten: Anmeldung ohne, mit falschem und mit verbrauchtem Code, `account`, einen Bereich übertragen und löschen, `ai` bei ausgeschalteter KI, gesperrte Tabellen und Funktionen, Konto löschen ohne Reste. Danach räumt es auf, auch nach Strg+C. Eine Frage an Claude stellt es nie: Steht der Schalter `ai` nicht auf `off`, entfällt dieser Teil. Es verbraucht 4 der 30 Anmeldungen je Stunde und IP. Ein Profil bei Anthropic, das dabei entsteht, löscht der nächste Aufruf von `account`.
 
 ## Am echten Projekt von Hand prüfen
 

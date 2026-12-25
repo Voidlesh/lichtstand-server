@@ -1,6 +1,20 @@
 // Die Skripte des Betreibers, so aufgerufen wie von Hand.
 import { assert, assertEquals, assertMatch } from "@std/assert";
-import { API, begin, newAccount, newSession, noteSecrets, SECRET, signup, sql, test } from "./_hilfe.ts";
+import {
+  API,
+  begin,
+  newAccount,
+  newSession,
+  noteSecrets,
+  PUBLISHABLE,
+  SECRET,
+  setSwitch,
+  signup,
+  sql,
+  test,
+  until,
+  userCount,
+} from "./_hilfe.ts";
 
 async function script(name: string, ...args: string[]): Promise<{ code: number; text: string }> {
   const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
@@ -46,4 +60,45 @@ test("konto-loeschen.ts: zeigt Konten und löscht genau eines", async () => {
   assertEquals((await script("konto-loeschen", gone)).code, 1);
   const rows = await sql`select user_id from public.accounts where user_id in (${gone}, ${stays})`;
   assertEquals(rows.map((row) => row.user_id), [stays]);
+});
+
+const live = (...args: string[]) =>
+  new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--quiet",
+      "--allow-env",
+      "--allow-net",
+      "--allow-read=vertrag",
+      "scripts/live.ts",
+      ...args,
+    ],
+    env: { SUPABASE_URL: API, SUPABASE_SECRET_KEY: SECRET, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE },
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+const left = async () => {
+  const [row] = await sql`select count(*) as n from public.invites`;
+  return [await userCount(), row!.n];
+};
+
+test("live.ts: am Stapel alles grün, nichts bleibt, ohne Bestätigung geschieht nichts", async () => {
+  await setSwitch("ai", "off");
+  const before = await left();
+  assertEquals((await live().output()).code, 1);
+  assertEquals((await live("anderes.example").output()).code, 1);
+  const { code, stdout, stderr } = await live(new URL(API).host).output();
+  const text = new TextDecoder().decode(stdout) + new TextDecoder().decode(stderr);
+  assertEquals([code, text.trim().split("\n").at(-1)], [0, "alles grün"], text);
+  for (const secret of [SECRET, PUBLISHABLE, "eyJ"]) assert(!text.includes(secret));
+  assertEquals(await left(), before);
+});
+
+test("live.ts: Wird es mittendrin abgebrochen, räumt es trotzdem auf", async () => {
+  const before = await left();
+  const running = live(new URL(API).host);
+  await until("Konto angelegt", async () => await userCount() > before[0]!);
+  running.kill("SIGINT");
+  assertEquals((await running.output()).code, 1);
+  assertEquals(await left(), before);
 });
