@@ -29,9 +29,11 @@ const shifted = <T>(value: T): T =>
 const MOOD = shifted({ tag_id: "mood", date: "2026-06-17", value: 4 });
 const WEEK = { from: "2026-06-11", to: "2026-06-17" };
 const { calls } = shifted(JSON.parse(
-  Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/aufrufe.json", import.meta.url)),
+  Deno.readTextFileSync(new URL("../../vertrag/2/beispiele/aufrufe.json", import.meta.url)),
 )) as { calls: { name: string; input: Json; valid: boolean }[] };
-const isWrite = (name: string) => !/^(get|search)_/.test(name);
+/** Diagramm und Gedächtnis hat nur der Assistent in der App. */
+const ONLY_ASSISTANT = ["show_chart", "remember", "forget"];
+const isWrite = (name: string) => !/^(get|search)_/.test(name) && !ONLY_ASSISTANT.includes(name);
 
 function expect({ status, body }: Reply, code: number, name: string | null, what = ""): void {
   assertEquals([status, body?.code ?? null], [code, name], what);
@@ -113,6 +115,14 @@ test("Hinweise an die KI: was überschreibt, was sich wiederholen lässt, und da
     );
     assert(description.endsWith(" Ausgeführt wird erst auf dem iPhone, Stand mit get_changes."), name);
   }
+});
+
+test("Diagramm und Gedächtnis erreicht die eigene KI auch mit allen Rechten nicht", async () => {
+  const { app, token } = await ready();
+  const own = calls.filter(({ name, valid }) => valid && ONLY_ASSISTANT.includes(name));
+  assertEquals(new Set(own.map(({ name }) => name)).size, 3);
+  for (const { name, input } of own) assert((await callTool(token, name, input)).isError, name);
+  assertEquals(await app.changes(), []);
 });
 
 test("Jeder Aufruf des Vertrags kommt unverändert auf dem iPhone an, in seiner Reihenfolge", async () => {

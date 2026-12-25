@@ -2,17 +2,25 @@
 // aus dem Vertrag, hier steht keine Zahl aus der App. Kein Fehler wiederholt, was die KI geschickt hat.
 import type { Json } from "../_shared/body.ts";
 import type { Contract, ContractAction } from "../_shared/catalog.ts";
-import { isExercise } from "./exercises.ts";
+import type { Schema } from "../_shared/schema.ts";
+import { isExercise, isTimed } from "./exercises.ts";
 import { Refusal } from "./filter.ts";
 import { mismatch } from "./mismatch.ts";
 
 const DAY = 86_400_000;
 
 type Limits = Contract["aktionen"]["limits"];
+type Week = { repeat?: number[]; units: unknown[] };
+
+/** Planänderungen, die mindestens eines dieser Felder brauchen. */
+const CONTENT: Record<string, string[]> = {
+  rename: ["name", "goal"],
+  update: ["title", "minutes", "kind", "routine_id"],
+};
 
 /** `args` passen schon zum Schema der Aktion. */
 export function requirePossible(
-  { variants }: Pick<ContractAction, "variants">,
+  { schema, variants }: Pick<ContractAction, "schema" | "variants">,
   args: Json,
   { aktionen: { journal_tags, limits } }: Contract,
   now = Date.now(),
@@ -21,12 +29,69 @@ export function requirePossible(
   const tag = args.value === null ? undefined : journal_tags.find(({ id }) => id === args.tag_id);
   const problem = (variants && mismatch(args, { anyOf: variants })) ??
     (tag && mismatch(args.value, tag.value, "value")) ??
-    (Array.isArray(args.weeks) && planProblem(args, args.weeks, limits));
+    (Array.isArray(args.weeks) && (planProblem(args, args.weeks, limits) ??
+      weeksProblem(args.weeks, (schema as Schema).properties!.weeks!.maxItems!)));
   if (problem) throw new Refusal(problem);
   check(args, "", "", limits, now);
+  const incomplete = (Array.isArray(args.blocks) && firstProblem("blocks", args.blocks, blockProblem)) ||
+    (Array.isArray(args.edits) && firstProblem("edits", args.edits, editProblem()));
+  if (incomplete) throw new Refusal(incomplete);
 }
 
-function planProblem(args: Json, weeks: { units: unknown[] }[], limits: Limits): string | null {
+function firstProblem(field: string, items: Json[], problemOf: (item: Json) => string | null): string | null {
+  for (const [at, item] of items.entries()) {
+    const problem = problemOf(item);
+    if (problem) return `${field}[${at}]: ${problem}`;
+  }
+  return null;
+}
+
+/** Wie `ActionEngine.routine` in der App. */
+function blockProblem({ exercise_id, reps, seconds }: Json): string | null {
+  const timed = isTimed(exercise_id as string);
+  if ((reps === undefined) === (seconds === undefined)) {
+    return "Gebraucht wird genau eines von reps und seconds, seconds nur bei Halteübungen.";
+  }
+  if (timed === undefined || timed === (seconds !== undefined)) return null;
+  return timed
+    ? "Das ist eine Halteübung, sie braucht seconds statt reps."
+    : "Das ist keine Halteübung, sie braucht reps statt seconds.";
+}
+
+/** Merkt sich entfernte Einheiten wie `PlanEditor` in der App, deshalb je Aufruf neu. */
+function editProblem(): (edit: Json) => string | null {
+  // Nur gleicher Text zählt: Ob eine kurze und eine lange Kennung dieselbe Einheit meinen, weiß nur das iPhone.
+  const removed = new Set<unknown>();
+  return (edit) => {
+    if (removed.has(edit.unit_id)) return "Diese Einheit ist in dieser Liste schon entfernt.";
+    if (edit.type === "remove") removed.add(edit.unit_id);
+    const fields = CONTENT[edit.type as string];
+    if (!fields || fields.some((name) => Object.hasOwn(edit, name))) return null;
+    return `Es fehlt, was sich ändern soll: ${fields.join(", ")}.`;
+  };
+}
+
+/** Zählt die Wochen wie `PlanBuilder.plan` in der App. */
+function weeksProblem(weeks: Week[], most: number): string | null {
+  const taken = new Set<number>();
+  for (const [at, { repeat = [] }] of weeks.entries()) {
+    let next = 1;
+    while (taken.has(next)) next++;
+    for (const number of [next, ...repeat.filter((number) => number !== next)]) {
+      if (number > most) return `weeks[${at}]: Ein Plan hat höchstens ${most} Wochen.`;
+      if (taken.has(number)) {
+        return `weeks[${at}]: Eine Woche ist doppelt belegt. Jeder Eintrag belegt die nächste freie Woche und dazu die in repeat.`;
+      }
+      taken.add(number);
+    }
+  }
+  for (let week = 1; week <= taken.size; week++) {
+    if (!taken.has(week)) return `weeks: Woche ${week} fehlt.`;
+  }
+  return weeks.some(({ units }) => units.length > 0) ? null : "weeks: Der Plan enthält keine Einheit.";
+}
+
+function planProblem(args: Json, weeks: Week[], limits: Limits): string | null {
   const units = weeks.reduce((sum, week) => sum + week.units.length, 0);
   const problem = units > limits.plan_units_per_call
     ? `Höchstens ${limits.plan_units_per_call} verschiedene Einheiten, das sind ${units}.`

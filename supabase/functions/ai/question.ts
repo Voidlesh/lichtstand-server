@@ -1,5 +1,6 @@
 // Liest und prüft, was die App schickt. Was hier durchgeht, wird unverändert weitergereicht.
 import type Anthropic from "@anthropic-ai/sdk";
+import { CONTRACTS } from "../../../vertrag/fassungen.ts";
 import { MODELS } from "../_shared/anthropic.ts";
 import { fields, type Json, readJson, reject, text } from "../_shared/body.ts";
 import { assistantTools, type Contract, contractOf } from "../_shared/catalog.ts";
@@ -33,11 +34,11 @@ export async function readQuestion(req: Request): Promise<Question> {
   return checkQuestion(await readJson(req, MAX_BYTES, "conversation_too_long"));
 }
 
-export function checkQuestion(value: unknown, pickContract = contractOf): Question {
+export function checkQuestion(value: unknown, held: Record<number, Contract> = CONTRACTS): Question {
   const body = fields(value, ["kind", "contract", "messages"], ["revision", "model", "persona"]);
   if (body.kind !== "chat" && body.kind !== "meal") reject();
   if (!Number.isInteger(body.contract)) reject();
-  const contract = pickContract(body.contract as number);
+  const contract = contractOf(body.contract as number, held);
   const revision = `${body.contract}.${PROMPT_NUMBER}`;
   if (body.revision !== undefined) {
     if (!/^[0-9]{1,6}\.[0-9]{1,6}$/.test(text(body.revision))) reject();
@@ -46,7 +47,9 @@ export function checkQuestion(value: unknown, pickContract = contractOf): Questi
 
   const messages = list(body.messages);
   if (messages.length > MAX_MESSAGES) throw new ApiError("conversation_too_long");
-  const tools = new Set(assistantTools(contract).map((tool) => tool.name));
+  // Der Verlauf kann älter sein als die Fassung der Anfrage.
+  const contracts = Object.values(held);
+  const tools = new Set(contracts.flatMap((one) => assistantTools(one).map((tool) => tool.name)));
   const images: { message: number; length: number }[] = [];
   /** Kennung des Aufrufs → Aktion. */
   const calls = new Map<unknown, string>();
@@ -57,11 +60,11 @@ export function checkQuestion(value: unknown, pickContract = contractOf): Questi
       else if (role !== "user") reject();
       else if ((block as Json | null)?.type === "image") {
         images.push({ message: index, length: checkImage(block) });
-      } else checkUserBlock(block, calls, contract);
+      } else checkUserBlock(block, calls, contracts);
     }
   });
   if (images.length > MAX_IMAGES) reject();
-  checkContext(messages[0] as Json, contract);
+  checkContext(messages[0] as Json, contracts);
 
   const roles = messages.map((message) => (message as Json).role);
   if (roles[0] !== "user" || roles.at(-1) !== "user") reject();
@@ -91,12 +94,12 @@ function chosenModel(choice: unknown): string {
 }
 
 /** Vor der ersten Frage steht der Block der App mit der Übersicht. Die Frage selbst ist der letzte Text und frei. */
-function checkContext(first: Json, contract: Contract): void {
+function checkContext(first: Json, contracts: Contract[]): void {
   const texts = (first.content as Json[]).filter(({ type }) => type === "text");
-  if (!texts.slice(0, -1).every(({ text }) => isAllowedContext(text as string, contract))) reject();
+  if (!texts.slice(0, -1).every(({ text }) => isAllowedContext(text as string, contracts))) reject();
 }
 
-function checkUserBlock(value: unknown, calls: Map<unknown, string>, contract: Contract): void {
+function checkUserBlock(value: unknown, calls: Map<unknown, string>, contracts: Contract[]): void {
   const type = (value as Json | null)?.type;
   if (type === "text") {
     const block = fields(value, ["type", "text"]);
@@ -105,7 +108,7 @@ function checkUserBlock(value: unknown, calls: Map<unknown, string>, contract: C
     const block = fields(value, ["type", "tool_use_id", "content"], ["is_error"]);
     const action = calls.get(block.tool_use_id) ?? reject();
     if (block.is_error !== undefined && typeof block.is_error !== "boolean") reject();
-    if (!isAllowedResult(text(block.content), action, contract)) reject();
+    if (!isAllowedResult(text(block.content), action, contracts)) reject();
   } else reject();
 }
 

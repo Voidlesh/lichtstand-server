@@ -1,7 +1,11 @@
 // Gemeinsames für die Tests der Function `ai`: Anfragen bauen, Ströme lesen.
 import { FakeAnthropic } from "../nachgestellt/anthropic.ts";
+import { CONTRACTS } from "../../vertrag/fassungen.ts";
 import { callFunction, test } from "./_hilfe.ts";
 export { jpeg } from "../jpeg.ts";
+
+/** Die neueste Fassung des Vertrags. */
+export const CONTRACT = Math.max(...Object.keys(CONTRACTS).map(Number));
 
 /** Wie `test`, dazu ein frisches nachgestelltes Anthropic. */
 export function testAi(name: string, fn: (anthropic: FakeAnthropic) => Promise<void>): void {
@@ -26,7 +30,7 @@ export const image = (data: string): Json => ({
 
 export const chat = (change: Json = {}): Json => ({
   kind: "chat",
-  contract: 1,
+  contract: CONTRACT,
   model: "standard",
   persona: "calm",
   messages: [say("GEHEIM-frage: Wie habe ich geschlafen?")],
@@ -35,7 +39,7 @@ export const chat = (change: Json = {}): Json => ({
 
 export const meal = (content: Json[] = say("Schätze diese Mahlzeit: GEHEIM-brot").content): Json => ({
   kind: "meal",
-  contract: 1,
+  contract: CONTRACT,
   messages: [{ role: "user", content }],
 });
 

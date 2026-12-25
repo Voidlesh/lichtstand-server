@@ -82,7 +82,7 @@ Derselbe Aufruf derselben KI innerhalb von 60 Sekunden ergibt dieselbe Änderung
 
 Nach drei abgelehnten Rücknahmen derselben Änderung (`rejected` mit `declined`) nimmt der Server keine weitere an: „Die Person möchte das behalten.“ Andere Gründe wie `internal` zählen nicht.
 
-Vor dem Annehmen prüft der Server auch, was das Schema nicht ausdrückt ([possible.ts](supabase/functions/mcp/possible.ts)): echte Tage, nichts später als übermorgen, Planbeginn an einem Montag und frühestens in der laufenden Woche, bekannte Übungen (`eigen-…` geht durch), keine versteckten Zeichen in Texten. Mengen je Getränk (`variants`), Skalen im Journal (`journal_tags[].value`), „höchstens 30 Tage zurück“ und die Grenzen für Pläne (`limits`) liest er aus dem Vertrag. Weil er die Zeitzone nicht kennt, lässt er bei Tagen einen mehr zu, dort entscheidet das iPhone. Eigene Journal-Einträge (`custom-…`) prüft nur das iPhone. Fehler nennen die Stelle und was erwartet wird, nie das Gesendete.
+Vor dem Annehmen prüft der Server auch, was das Schema nicht ausdrückt ([possible.ts](supabase/functions/mcp/possible.ts)): echte Tage, nichts später als übermorgen, Planbeginn an einem Montag und frühestens in der laufenden Woche, bekannte Übungen (`eigen-…` geht durch), Halteübungen mit `seconds` und alle anderen mit `reps`, Pläne mit mindestens einer Einheit und ohne fehlende oder doppelt belegte Woche, `rename` und `update` mit etwas zum Ändern, keine versteckten Zeichen in Texten. Mengen je Getränk (`variants`), Skalen im Journal (`journal_tags[].value`), „höchstens 30 Tage zurück“ und die Grenzen für Pläne (`limits`) liest er aus dem Vertrag. Weil er die Zeitzone nicht kennt, lässt er bei Tagen einen mehr zu, dort entscheidet das iPhone. Eigene Journal-Einträge (`custom-…`) prüft nur das iPhone. Fehler nennen die Stelle und was erwartet wird, nie das Gesendete.
 
 Die Antwort eines ändernden Werkzeugs (`change_id`, `state`, `note`) hat bewusst eine andere Form als `result` im Vertrag. Der gilt für den Assistenten in der App, wo die Änderung sofort geschieht.
 
@@ -110,7 +110,11 @@ deno task stand                 # läuft in der CI: dasselbe, und dass eine Abwe
 
 Die Nummer allein genügt nicht, sie blieb schon einmal bei verschiedenem Inhalt gleich. Deshalb vergleicht `stand` den Inhalt, und `unit/ki_test.ts` („App: …“) schickt Antworten, wie die App sie baut, durch die echte Prüfung.
 
-Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „1.2“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
+Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „2.3“, für Apps mit Vertrag 1 „1.3“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
+
+Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Verschwindet eine Fassung (mehr als drei), können Gespräche aus ihrer Zeit nicht weitergehen.
+
+`show_chart`, `remember` und `forget` (ab Vertrag 2) hat nur der Assistent in der App. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
 
 ## Testen
 

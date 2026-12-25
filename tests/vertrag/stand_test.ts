@@ -70,3 +70,10 @@ Deno.test("Vertrag: Ein anderer Commit in STAND fällt auf, auch bei gleicher Nu
   assertEquals(code, 1);
   assertMatch(text, /weicht von 9228a35 ab: .*aktionen\.json/);
 });
+
+Deno.test("Vertrag: Auch ein Absturz räumt auf", async () => {
+  // STAND nennt eine Nummer, zu der es keinen Ordner gibt.
+  const { code, text } = await changed((vertrag) => Deno.removeSync(`${vertrag}1`, { recursive: true }));
+  assertEquals(code, 1);
+  assertMatch(text, /^Abgebrochen: NotFound/m);
+});

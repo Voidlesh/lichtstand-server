@@ -5,11 +5,25 @@
 // Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
 import { assert, assertEquals, assertFalse, assertMatch, assertNotEquals } from "@std/assert";
 import { PROMPT_NUMBER } from "../../supabase/functions/ai/prompts.ts";
+import { CONTRACTS } from "../../vertrag/fassungen.ts";
 import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";
 import { callFunction, newSession, setSwitch, spendTotal, sql, test, until } from "./_hilfe.ts";
-import { ask, assistantMessage, chat, image, jpeg, type Json, meal, say, send, testAi } from "./_ki.ts";
+import {
+  ask,
+  assistantMessage,
+  chat,
+  CONTRACT,
+  image,
+  jpeg,
+  type Json,
+  meal,
+  say,
+  send,
+  testAi,
+} from "./_ki.ts";
 
-const REVISION = `1.${PROMPT_NUMBER}`;
+const revisionOf = (contract: number) => `${contract}.${PROMPT_NUMBER}`;
+const REVISION = revisionOf(CONTRACT);
 const SONNET_COST = 8_080;
 const OPUS_COST = 16_160;
 const ABORT_COST = 67_200;
@@ -58,7 +72,7 @@ testAi("Gespräch: Aufruf wie vorgesehen, Strom unverändert, richtig gebucht", 
   assertEquals([body.model, body.max_tokens, body.output_config], ["claude-sonnet-5-6", 6000, {
     effort: "medium",
   }]);
-  assertEquals(body.tools.length, 22);
+  assertEquals(body.tools.length, 25);
   assert(body.tools.every((tool: Json) => tool.eager_input_streaming === true));
   assertEquals(body.system.map((block: Json) => block.cache_control), [undefined, { type: "ephemeral" }]);
   assertEquals(body.messages, [{
@@ -97,22 +111,25 @@ testAi("„Gründlich“ nimmt Opus und dessen Preise", async (anthropic) => {
 });
 
 testAi("Jeder Beispielstrom des Vertrags kommt so an, wie er dort steht", async (anthropic) => {
-  const folder = new URL("../../vertrag/1/beispiele/", import.meta.url);
-  const names = [...Deno.readDirSync(folder)].map(({ name }) => name).filter((name) => name.endsWith(".sse"));
-  assertEquals(names.length, 10);
+  const streams = Object.keys(CONTRACTS).map(Number).flatMap((contract) => {
+    const folder = new URL(`../../vertrag/${contract}/beispiele/`, import.meta.url);
+    return [...Deno.readDirSync(folder)].filter(({ name }) => name.endsWith(".sse"))
+      .map(({ name }) => ({ contract, name, url: new URL(name, folder) }));
+  });
+  assertEquals(streams.length, 10 + 13);
   // Ohne das, was erst unser Server dazugibt. Diese beiden enden, ohne dass Anthropic etwas dafür sendet.
-  for (const name of names.filter((name) => !/zeitlimit|abgerissen/.test(name))) {
+  for (const { contract, name, url } of streams.filter(({ name }) => !/zeitlimit|abgerissen/.test(name))) {
     const { token } = await newSession();
-    const example = await Deno.readTextFile(new URL(name, folder));
+    const example = await Deno.readTextFile(url);
     const raw = example.replace(/^: start\n\n/, "").replace(/event: lichtstand[^]*$/, "");
     anthropic.replies = [{ raw }];
-    const answer = await ask(token, chat());
+    const answer = await ask(token, chat({ contract }));
     const same = (stream: string) =>
       stream.trimEnd().replace(/"quota":{"used":[0-9.]+,"resets_at":"[0-9-]+T[0-9:]+Z"}/, "QUOTA")
         .replace('"message":"Overloaded"', '"message":"overloaded_error"');
     // Die App hat die Beispiele mit einer früheren Nummer der Regeln geschrieben.
-    const expected = example.replace(/"revision":"1\.[0-9]+"/, `"revision":"${REVISION}"`);
-    assertEquals(same(answer.text), same(expected), name);
+    const expected = example.replace(/"revision":"[0-9]+\.[0-9]+"/, `"revision":"${revisionOf(contract)}"`);
+    assertEquals(same(answer.text), same(expected), `${contract} ${name}`);
   }
 });
 
@@ -455,7 +472,7 @@ testAi("Unerlaubtes wird vor dem Aufruf abgelehnt", async (anthropic) => {
     "unbekannte Art": chat({ kind: "research" }),
     "unbekanntes Modell": chat({ model: "claude-opus-5-6" }),
     "unbekannter Ton": chat({ persona: "toString" }),
-    "Fassung der Zukunft": chat({ contract: 2 }),
+    "Fassung der Zukunft": chat({ contract: CONTRACT + 1 }),
     "Mahlzeit als Gespräch": { ...meal(), messages: chat(history({ type: "text", text: "a" })).messages },
     "Mahlzeit mit zwei Fotos": meal([image(small), image(small)]),
   };
@@ -535,10 +552,60 @@ testAi("Fassung: alt, neu, unlesbar", async (anthropic) => {
   assertEquals((await ask(token, chat({ revision: REVISION }))).last.type, "done");
 });
 
+testAi(
+  "Zwei Fassungen nebeneinander, und die App wird mitten im Gespräch aktualisiert",
+  async (anthropic) => {
+    const { token } = await newSession();
+    const night = { from: "2026-06-11", to: "2026-06-17", today: "2026-06-17" };
+    anthropic.replies = [{
+      content: [
+        { type: "thinking", thinking: "GEHEIM-gedanke" },
+        { type: "tool_use", id: "toolu_1", name: "get_sleep", input: { from: night.from, to: night.to } },
+      ],
+      stop: "tool_use",
+    }, { content: [text("Gut geschlafen.")] }];
+    const old = await ask(token, chat({ contract: 1 }));
+    assertEquals([old.last.type, old.last.revision], ["done", revisionOf(1)]);
+    const names = (call: number) => anthropic.calls[call]!.body.tools.map(({ name }: Json) => name);
+    assertFalse(names(0).includes("remember"));
+
+    const answered = assistantMessage(old);
+    const result = { type: "tool_result", tool_use_id: "toolu_1", content: JSON.stringify(night) };
+    const messages = [...chat().messages, answered, { role: "user", content: [result] }];
+    const updated = await ask(token, chat({ messages, revision: old.last.revision }));
+    assertEquals([updated.status, updated.last.code, updated.last.revision], [
+      409,
+      "revision_changed",
+      REVISION,
+    ]);
+    // Wie die App: Denkblöcke weg, noch einmal mit der neuen Fassung.
+    answered.content = answered.content.filter(({ type }: Json) => type !== "thinking");
+    const again = await ask(token, chat({ messages, revision: REVISION }));
+    assertEquals([again.last.type, again.last.revision], ["done", REVISION]);
+    assert(names(1).includes("remember"));
+  },
+);
+
+testAi("Merken, Vorschlagen und Ablehnen aus den Beispielen gehen bis zur KI durch", async (anthropic) => {
+  const { token } = await newSession();
+  const folder = new URL(`../../vertrag/${CONTRACT}/beispiele/`, import.meta.url);
+  for (const name of ["gedaechtnis", "gemerkt", "vorgeschlagen", "nicht-gemerkt"]) {
+    const question = JSON.parse(await Deno.readTextFile(new URL(`anfrage-${name}.json`, folder)));
+    const answer = await ask(token, { ...question, revision: REVISION });
+    assertEquals(answer.last.type, "done", name);
+    const sent = JSON.stringify(anthropic.calls.at(-1)!.body.messages);
+    assertEquals(
+      sent.replace(',"cache_control":{"type":"ephemeral"}', ""),
+      JSON.stringify(question.messages),
+      name,
+    );
+  }
+});
+
 testAi("Mahlzeit: Schema, kein Werkzeug, Antwort in einem Stück", async (anthropic) => {
   const { token } = await newSession();
   const estimate = await Deno.readTextFile(
-    new URL("../../vertrag/1/beispiele/mahlzeit-antwort.json", import.meta.url),
+    new URL(`../../vertrag/${CONTRACT}/beispiele/mahlzeit-antwort.json`, import.meta.url),
   );
   anthropic.replies = [{ content: [text(estimate)] }];
   const answer = await ask(token, meal([image(jpeg(1200, 900)), text("Schätze die Mahlzeit auf dem Foto.")]));
@@ -550,7 +617,7 @@ testAi("Mahlzeit: Schema, kein Werkzeug, Antwort in einem Stück", async (anthro
     undefined,
   ]);
   const schema = JSON.parse(
-    await Deno.readTextFile(new URL("../../vertrag/1/mahlzeit.json", import.meta.url)),
+    await Deno.readTextFile(new URL(`../../vertrag/${CONTRACT}/mahlzeit.json`, import.meta.url)),
   );
   assertEquals(body.output_config.format, { type: "json_schema", schema });
   assertEquals(assistantMessage(answer).content[0].text, estimate);

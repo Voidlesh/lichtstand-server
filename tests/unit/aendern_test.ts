@@ -14,9 +14,10 @@ import { toolsFor } from "../../supabase/functions/mcp/mcp.ts";
 import { AREAS } from "../../vertrag/bereiche.ts";
 
 const contract = newestContract();
+const NUMBER = contract.aktionen.contract;
 const ALL = Object.keys(AREAS[1].areas);
 const { calls } = JSON.parse(
-  Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/aufrufe.json", import.meta.url)),
+  Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/aufrufe.json`, import.meta.url)),
 ) as { calls: { name: string; input: Json; valid: boolean }[] };
 const schemaOf = (name: string) =>
   contract.aktionen.actions.find(({ id }) => id === name)!.schema as unknown as Schema;
@@ -66,6 +67,9 @@ Deno.test("Werkzeuge: Schreibrecht je Bereich, ohne eines gibt es keine Spur dav
       kind === "write" || access === "own_changes"
     ).map(({ id }) => id);
   assertEquals(tools([]), []);
+  // Diagramm und Gedächtnis gehören dem Assistenten in der App, auch mit allen Rechten.
+  const all = toolsFor({ areas: ALL, write_areas: ALL }, contract).map(({ id }) => id);
+  for (const id of ["show_chart", "remember", "forget"]) assertFalse(all.includes(id), id);
   assertEquals(new Set(tools(["journal"])), new Set(["get_changes", "set_journal_entry", "undo_change"]));
   assertEquals(
     new Set(tools(["nutrition"])),
@@ -110,14 +114,14 @@ Deno.test("Gleiche Angaben in anderer Reihenfolge sind dieselbe Änderung, ander
 Deno.test("Assistent: Der Hinweis auf ein doppeltes Training ist erlaubt, sonst nichts Neues", () => {
   const result = { summary: "Laufen, 45 Min. nachgetragen", change_id: "0a1b2c3d" };
   const allowed = (change: Json) =>
-    isAllowedResult(JSON.stringify({ ...result, ...change }), "log_workout", contract);
+    isAllowedResult(JSON.stringify({ ...result, ...change }), "log_workout", [contract]);
   assert(allowed({ hint: "Zu dieser Zeit gab es schon ein Training." }));
   assertFalse(allowed({ hints: "x" }));
 });
 
 Deno.test("Biologisches Alter: ohne Journal nur bekannte Einflüsse, die nicht daraus stammen", () => {
   const data = JSON.parse(
-    Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/bereich-body.json", import.meta.url)),
+    Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/bereich-body.json`, import.meta.url)),
   ) as AreaData;
   data.markers = ["Schlafdauer", "Alkohol", "Rauchen", "alkohol ", "Zigaretten", "VO₂max"].map((name) => ({
     name,
@@ -270,7 +274,7 @@ Deno.test("Grenzen: Aufbewahrung und Hinweise an die KI passen zum Vertrag", () 
   assertEquals(Number(days), limits.undo_days);
 
   const data = JSON.parse(
-    Deno.readTextFileSync(new URL("../../vertrag/1/beispiele/bereich-journal.json", import.meta.url)),
+    Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/bereich-journal.json`, import.meta.url)),
   ) as AreaData;
   const area: StoredArea = { data, updated_at: data.as_of, journal_ended: false };
   const { guide } = JSON.parse(
@@ -281,13 +285,114 @@ Deno.test("Grenzen: Aufbewahrung und Hinweise an die KI passen zum Vertrag", () 
 });
 
 Deno.test("Übungen: aus der Bibliothek oder eigene", () => {
-  const blocks = (exercise_id: string) => ({ blocks: [{ exercise_id: "plank" }, { exercise_id }] });
+  const blocks = (exercise_id: string) => ({
+    blocks: [{ exercise_id: "plank", seconds: 30 }, { exercise_id, reps: 8 }],
+  });
   assertEquals(problem(blocks("barbell-bench-press")), null);
   assertEquals(problem(blocks("eigen-0a1b2c3d-0000-4000-8000-000000000000")), null);
   assertStringIncludes(
     problem(blocks("moon-press")) ?? "",
     "blocks[1].exercise_id: Diese Übung gibt es nicht.",
   );
+});
+
+Deno.test("Übungen: Halteübungen nach Zeit, alle anderen nach Wiederholungen, wie auf dem iPhone", () => {
+  const own = "eigen-0a1b2c3d-0000-4000-8000-000000000000";
+  const either = "blocks[0]: Gebraucht wird genau eines von reps und seconds, seconds nur bei Halteübungen.";
+  for (
+    const [exercise_id, amount, expected] of [
+      ["plank", { seconds: 30 }, null],
+      ["plank", { reps: 8 }, "blocks[0]: Das ist eine Halteübung, sie braucht seconds statt reps."],
+      ["plank", { reps: 8, seconds: 30 }, either],
+      ["barbell-bench-press", { reps: 8 }, null],
+      [
+        "barbell-bench-press",
+        { seconds: 30 },
+        "blocks[0]: Das ist keine Halteübung, sie braucht reps statt seconds.",
+      ],
+      ["barbell-bench-press", {}, either],
+      // Eigene Übungen kennt nur das iPhone, genau eines von beiden braucht aber jede.
+      [own, { reps: 8 }, null],
+      [own, { seconds: 30 }, null],
+      [own, {}, either],
+      [own, { reps: 8, seconds: 30 }, either],
+    ] as const
+  ) {
+    const args = { blocks: [{ exercise_id, ...amount }] };
+    assertEquals(problem(args, "save_routine"), expected, JSON.stringify(args));
+  }
+});
+
+Deno.test("Pläne: Wochen lückenlos und einmal belegt, mindestens eine Einheit, wie auf dem iPhone", () => {
+  const most = schemaOf("create_plan").properties!.weeks!.maxItems!;
+  const unit = { weekday: 1, title: "Lauf", kind: "running", minutes: 30 };
+  /** Je Eintrag seine `repeat`, null ohne. */
+  const say = (repeats: (number[] | null)[], units: Json[] = [unit]) =>
+    problem({ weeks: repeats.map((repeat) => repeat ? { repeat, units } : { units }) }, "create_plan");
+  const twice = (at: number) =>
+    `weeks[${at}]: Eine Woche ist doppelt belegt. Jeder Eintrag belegt die nächste freie Woche und dazu die in repeat.`;
+  const rest = Array.from({ length: most - 1 }, (_, at) => at + 2);
+
+  for (const fits of [[null], [[1]], [[2, 3], null], [[3], null], [rest], Array(most).fill(null)]) {
+    assertEquals(say(fits), null, JSON.stringify(fits));
+  }
+  assertEquals(say([[2], [2]]), twice(1));
+  assertEquals(say([null, [1]]), twice(1));
+  assertEquals(say([[2, 2]]), twice(0));
+  assertEquals(say([[3]]), "weeks: Woche 2 fehlt.");
+  assertEquals(say([[2, 5], null]), "weeks: Woche 4 fehlt.");
+  assertEquals(say([rest, null]), `weeks[1]: Ein Plan hat höchstens ${most} Wochen.`);
+  assertEquals(say([[2], null], []), "weeks: Der Plan enthält keine Einheit.");
+  // Eine leere Woche neben einer vollen ist eine Pause.
+  assertEquals(problem({ weeks: [{ units: [] }, { units: [unit] }] }, "create_plan"), null);
+});
+
+Deno.test("Pläne: Eine entfernte Einheit kommt in derselben Liste nicht noch einmal vor", () => {
+  const long = "33cc44dd-4c49-4348-5453-54414e440001";
+  const on = (type: string, unit_id = "33cc44dd") => ({
+    ...{ type, unit_id, revision: "4b5a6978" },
+    ...(type === "move" ? { week: 2, weekday: 3 } : type === "update" ? { minutes: 40 } : {}),
+  });
+  const say = (...edits: Json[]) => {
+    assert(fits({ plan_id: "9f8e7d6c", edits }, schemaOf("change_plan")), JSON.stringify(edits));
+    return problem({ edits }, "change_plan");
+  };
+  const gone = (at: number) => `edits[${at}]: Diese Einheit ist in dieser Liste schon entfernt.`;
+  for (const type of ["remove", "move", "update"]) {
+    assertEquals(say(on("remove"), on(type)), gone(1), type);
+    assertEquals(say(on("remove"), { type: "add_week" }, on(type)), gone(2), type);
+  }
+  const added = { type: "add", week: 2, weekday: 3, title: "Lauf", kind: "running", minutes: 30 };
+  for (
+    const edits of [
+      [on("move"), on("update"), on("remove")],
+      [on("move"), on("move")],
+      [on("remove"), on("remove", "55ee66ff"), on("move", "77aa88bb")],
+      [on("remove"), added, added, { type: "rename", name: "Juli" }],
+      // Ob das dieselbe Einheit ist, entscheidet das iPhone.
+      [on("remove"), on("update", long)],
+      [on("remove", long), on("remove")],
+    ]
+  ) assertEquals(say(...edits), null, JSON.stringify(edits));
+  // Der nächste Aufruf beginnt von vorn.
+  assertEquals([say(on("remove")), say(on("remove"))], [null, null]);
+});
+
+Deno.test("Pläne: Umbenennen und Ändern brauchen etwas zum Ändern", () => {
+  const known = { type: "update", unit_id: "33cc44dd", revision: "4b5a6978" };
+  const say = (edit: Json) => problem({ edits: [{ type: "add_week" }, edit] }, "change_plan");
+  assertEquals(say({ type: "rename" }), "edits[1]: Es fehlt, was sich ändern soll: name, goal.");
+  assertEquals(say(known), "edits[1]: Es fehlt, was sich ändern soll: title, minutes, kind, routine_id.");
+  for (
+    const edit of [
+      { type: "rename", name: "Juli" },
+      { type: "rename", goal: "Locker laufen" },
+      { ...known, title: "Lauf" },
+      { ...known, minutes: 40 },
+      { ...known, kind: "running" },
+      { ...known, routine_id: null },
+    ]
+  ) assertEquals(say(edit), null, JSON.stringify(edit));
 });
 
 Deno.test("Namen: Emojis und fremde Schriften bleiben heil, Verstecktes und Leeres nicht", () => {
