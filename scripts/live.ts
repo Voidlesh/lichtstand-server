@@ -1,6 +1,6 @@
 // deno run -EN -R=vertrag scripts/live.ts <Rechnername aus SUPABASE_URL>
 // Prüft ein laufendes Projekt mit einem Wegwerf-Konto und erfundenen Werten. Braucht dazu SUPABASE_PUBLISHABLE_KEY.
-// Der Rechnername ist die Bestätigung, dass wirklich dieses Projekt gemeint ist. Räumt auch bei Strg+C auf.
+// Der Rechnername ist die Bestätigung, dass wirklich dieses Projekt gemeint ist. Räumt auch bei Strg+C und beim Ende der SSH-Verbindung auf.
 import { hashCode, newCode } from "../supabase/functions/_shared/code.ts";
 import { CONTRACTS } from "../vertrag/fassungen.ts";
 import { adminFromEnv, fail, print } from "./_werkzeug.ts";
@@ -140,17 +140,39 @@ async function checkSync(token: string, userId: string, sharing: Record<string, 
   check("danach ist er weg", (await stored()).length, 0);
 }
 
-/** Bei eingeschalteter KI würde die Frage Geld kosten, dann entfällt sie. */
-async function checkAi(token: string): Promise<void> {
-  const ask = async (token: string | null) =>
-    outcome(
-      await call("/functions/v1/ai", publishable!, token, send("POST", await example("anfrage-erste-frage"))),
-    );
-  check("ai ohne Token", await ask(null), [401, "unauthorized"]);
-  const { data, error } = await admin.from("switches").select("value").eq("key", "ai").maybeSingle();
+async function checkSwitches(): Promise<Record<string, string>> {
+  const { data, error } = await admin.from("switches").select("key, value");
   if (error) throw new Error(`switches nicht lesbar (${error.code})`);
-  if (data?.value === "off") check("ai ausgeschaltet", await ask(token), [503, "ai_off"]);
-  else print("–       ai ausgeschaltet: nicht geprüft, der Schalter steht nicht auf off");
+  const switches = Object.fromEntries(data.map(({ key, value }) => [key, value]));
+  // Fehlt die Zeile, liefen die Functions vor der Migration: Dann prüft niemand den Schalter.
+  if (Object.hasOwn((CONTRACTS as Record<number, { aktionen: object }>)[newest]!.aktionen, "research")) {
+    check("Schalter research ist da", "research" in switches, true);
+  }
+  return switches;
+}
+
+/**
+ * Eine gültige Frage geht nur hinaus, wenn die KI aus ist, sonst würde sie Geld kosten. Die leere lehnt der Server
+ * immer ab, bevor er reserviert oder Claude fragt.
+ */
+async function checkAi(token: string, userId: string): Promise<void> {
+  const ask = async (token: string | null, question: Json) =>
+    outcome(await call("/functions/v1/ai", publishable!, token, send("POST", question)));
+  check("ai ohne Token", await ask(null, {}), [401, "unauthorized"]);
+  check("ai mit leerer Frage", await ask(token, {}), [400, "invalid_request"]);
+  const { ai } = await checkSwitches();
+  if (ai === "off") {
+    check("ai ausgeschaltet", await ask(token, await example("anfrage-erste-frage")), [503, "ai_off"]);
+  }
+  // Nach dem Löschen des Kontos trägt eine Buchung keine Kennung mehr, deshalb jetzt.
+  check("nichts reserviert oder gebucht", await rowsOf("requests", userId), 0);
+}
+
+/** Anzahl der Zeilen dieses Kontos, bei einem Fehler dessen Code. */
+async function rowsOf(table: string, userId: string): Promise<number | string | null> {
+  const { count, error } = await admin.from(table).select("*", { count: "exact", head: true })
+    .eq("user_id", userId);
+  return error ? `Fehler ${error.code}` : count;
 }
 
 /** Tabellen und Funktionen nennt die Schnittstelle selbst, neue sind also dabei. */
@@ -191,10 +213,8 @@ async function checkDeletion(token: string, userId: string): Promise<void> {
   check("Token gilt danach nicht mehr", outcome(await remove()), [401, "unauthorized"]);
   const { error } = await admin.auth.admin.getUserById(userId);
   check("Anmeldung ist weg", error?.status, 404);
-  for (const table of ["accounts", "areas", "connections", "changes", "requests"]) {
-    const { count, error } = await admin.from(table).select("*", { count: "exact", head: true })
-      .eq("user_id", userId);
-    check(`keine Reste in ${table}`, error ? error.code : count, 0);
+  for (const table of ["accounts", "areas", "connections", "changes"]) {
+    check(`keine Reste in ${table}`, await rowsOf(table, userId), 0);
   }
 }
 
@@ -215,7 +235,7 @@ async function cleanUp(): Promise<void> {
   }
 }
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   Deno.addSignalListener(signal, () => stop.abort(new Error("abgebrochen")));
 }
 try {
@@ -223,7 +243,7 @@ try {
   const [userId] = users;
   const sharing = await checkAccount(token);
   await checkSync(token, userId!, sharing);
-  await checkAi(token);
+  await checkAi(token, userId!);
   await checkRights(token);
   await checkDeletion(token, userId!);
 } catch (caught) {

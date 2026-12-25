@@ -83,14 +83,19 @@ const left = async () => {
 };
 
 test("live.ts: am Stapel alles grün, nichts bleibt, ohne Bestätigung geschieht nichts", async () => {
-  await setSwitch("ai", "off");
   const before = await left();
   assertEquals((await live().output()).code, 1);
   assertEquals((await live("anderes.example").output()).code, 1);
-  const { code, stdout, stderr } = await live(new URL(API).host).output();
-  const text = new TextDecoder().decode(stdout) + new TextDecoder().decode(stderr);
-  assertEquals([code, text.trim().split("\n").at(-1)], [0, "alles grün"], text);
-  for (const secret of [SECRET, PUBLISHABLE, "eyJ"]) assert(!text.includes(secret));
+  for (const ai of ["off", "on"]) {
+    await setSwitch("ai", ai);
+    const { code, stdout, stderr } = await live(new URL(API).host).output();
+    const text = new TextDecoder().decode(stdout) + new TextDecoder().decode(stderr);
+    assertEquals([code, text.trim().split("\n").at(-1)], [0, "alles grün"], text);
+    assertEquals(text.includes("ai ausgeschaltet"), ai === "off");
+    for (const secret of [SECRET, PUBLISHABLE, "eyJ"]) assert(!text.includes(secret));
+    const [booked] = await sql`select count(*) as n from public.requests`;
+    assertEquals(booked!.n, 0);
+  }
   assertEquals(await left(), before);
 });
 
@@ -98,7 +103,7 @@ test("live.ts: Wird es mittendrin abgebrochen, räumt es trotzdem auf", async ()
   const before = await left();
   const running = live(new URL(API).host);
   await until("Konto angelegt", async () => await userCount() > before[0]!);
-  running.kill("SIGINT");
+  running.kill("SIGHUP");
   assertEquals((await running.output()).code, 1);
   assertEquals(await left(), before);
 });

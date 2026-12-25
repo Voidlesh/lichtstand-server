@@ -150,7 +150,7 @@ deno run -EN -R=vertrag scripts/live.ts <Projekt>.supabase.co   # nach jedem Ver
 
 Die Seite zum Verbinden ist statisch und braucht kein Framework. `deno run -RW scripts/seite.ts https://<Projekt>.supabase.co <Ordner>` setzt die Adresse des Servers ein, der Ordner wird bei Vercel veröffentlicht. `site_url` in Supabase Auth ist der Ursprung der Seite, der Pfad `/verbinden` steht in [config.toml](supabase/config.toml).
 
-`live.ts` prüft das laufende Projekt mit einem Wegwerf-Konto und erfundenen Werten: Anmeldung ohne, mit falschem und mit verbrauchtem Code, `account`, einen Bereich übertragen und löschen, `ai` bei ausgeschalteter KI, gesperrte Tabellen und Funktionen, Konto löschen ohne Reste. Danach räumt es auf, auch nach Strg+C. Eine Frage an Claude stellt es nie: Steht der Schalter `ai` nicht auf `off`, entfällt dieser Teil. Es verbraucht 4 der 30 Anmeldungen je Stunde und IP. Ein Profil bei Anthropic, das dabei entsteht, löscht der nächste Aufruf von `account`.
+`live.ts` prüft das laufende Projekt mit einem Wegwerf-Konto und erfundenen Werten: Anmeldung ohne, mit falschem und mit verbrauchtem Code, `account`, einen Bereich übertragen und löschen, `ai`, die Zeile `research` in `switches`, gesperrte Tabellen und Funktionen, Konto löschen ohne Reste. Danach räumt es auf, auch nach Strg+C und wenn die SSH-Verbindung abreißt. Claude erreicht es nie: Eine gültige Frage stellt es nur, wenn der Schalter `ai` auf `off` steht, sonst nur eine leere, die der Server vor der Reservierung ablehnt. Es verbraucht 4 der 30 Anmeldungen je Stunde und IP. Ein Profil bei Anthropic, das dabei entsteht, löscht der nächste Aufruf von `account`.
 
 ## Am echten Projekt von Hand prüfen
 
