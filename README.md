@@ -26,7 +26,7 @@ Was eine Anfrage an die KI kostet:
 | keine Meldung von Anthropic | die Reservierung bleibt stehen |
 | Recherche: fertig, abgelehnt, zu lang oder aufgelegt | die gemeldeten Zahlen und 0,01 $ je Suche |
 | Recherche: Zahl der Suchen fehlt | die gemeldeten Token und drei Suchen |
-| Recherche: Zeitgrenze oder Abriss | die Reservierung bleibt stehen, wie viel Claude gelesen hat, meldet dann niemand |
+| Recherche: Zeitgrenze oder Abriss, oder nach Treffern fehlt die Eingabe am Ende | die Reservierung bleibt stehen, wie viel Claude gelesen hat, meldet dann niemand |
 
 Dass die App aufgelegt hat, merkt der Server erst beim nächsten Ereignis. Anthropic schickt auch beim Nachdenken laufend `ping`. Fehlen dann noch die ersten Zahlen, wartet er höchstens 5 s darauf und bricht erst danach ab. Eine Recherche läuft nach dem Auflegen zu Ende, damit ihre Kosten feststehen, wird aber nicht mehr fortgesetzt.
 
@@ -131,8 +131,8 @@ Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Num
 
 - Claude sucht höchstens dreimal (`web_search_20250305`). Macht es eine Pause (`pause_turn`), geht es einmal weiter.
 - Die Antwort kommt als ein einziges Ereignis `lichtstand` mit `answer`, ohne Fassung. Bis dahin hält alle 10 s ein `: ping` die Verbindung offen.
-- Text zählt nur hinter der letzten Suche, Quellen kommen nur aus seinen Zitaten und nur mit `https`. Ohne Quelle bleiben beide Listen leer. Verweist Claude irgendwo auf die 112 oder die TelefonSeelsorge, steht trotzdem `needs_help: true` dabei, und die App zeigt ihren Hilfeblock. Alle Grenzen stehen im Vertrag, was dadurch wegfällt, macht `is_cut` wahr.
-- Der Schalter `research` steht nach der Migration auf `off`. Dann kommt 503 `research_off`, bevor etwas gebucht oder gesendet ist.
+- Text zählt nur hinter der letzten Suche, Quellen kommen nur aus seinen Zitaten und nur mit `https`. Ohne Quelle bleiben beide Listen leer. Verweist Claude irgendwo auf die 112 oder die TelefonSeelsorge, steht trotzdem `needs_help: true` dabei, auch statt eines Fehlers bei Ablehnung, zweiter Pause, Zeitgrenze oder Abriss, und die App zeigt ihren Hilfeblock. Alle Grenzen stehen im Vertrag, was dadurch wegfällt, macht `is_cut` wahr.
+- Der Schalter `research` steht nach der Migration immer auf `off`, auch wenn er vorher an war. Dann kommt 503 `research_off`, bevor etwas gebucht oder gesendet ist.
 - Die Reservierung von 0,40 $ deckt drei Suchen und zwei volle Aufrufe, solange die Treffer einer Suche höchstens 16 000 Token lang sind. Diese Länge ist angenommen, die Anleitung nennt keine (Handprüfung 23).
 
 Vertrag 5, 6 und 7 entstanden nebeneinander und haben je nur ihr Neues.

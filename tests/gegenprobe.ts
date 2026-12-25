@@ -478,9 +478,36 @@ const probes: Probe[] = [
     guard: "Recherche: Hinweis auf Hilfe bleibt auch ohne Quelle",
     file: "unit/recherche",
     test: "Recherche: Verweis auf 112",
-    ...editFile("ai/research.ts", "is_cut: isCut, ...help };\n  }", "is_cut: isCut };\n  }", {
+    ...editFile("ai/answer.ts", "if (pointsToHelp(this.#written))", "if (research?.sources.length)", {
       restart: false,
     }),
+  },
+  {
+    guard: "Recherche: Hinweis auf Hilfe geht jedem Fehler vor",
+    file: "unit/recherche",
+    test: "Recherche: Verweis auf 112",
+    ...editFile(
+      "ai/answer.ts",
+      "if (pointsToHelp(this.#written))",
+      "if (!error && pointsToHelp(this.#written))",
+      {
+        restart: false,
+      },
+    ),
+  },
+  {
+    guard: "Recherche: Treffer ohne Eingabe am Ende lassen die Reservierung stehen",
+    file: "unit/recherche",
+    test: "Reißt der Strom ab",
+    ...editFile("ai/bill.ts", "if (this.#hasResults && !this.#hasFinalInput) return null;", "", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Recherche: weiches Trennzeichen zerreißt kein Wort",
+    file: "unit/recherche",
+    test: "Text nur hinter der letzten Suche",
+    ...editFile("ai/research.ts", '.replace(/\\p{Cf}/gu, "")', "", { restart: false }),
   },
   {
     guard: "Recherche: Titel ohne Richtungszeichen",

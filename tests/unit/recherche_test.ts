@@ -97,6 +97,13 @@ async function research(replies: Reply[], use?: (response: Response) => Promise<
   const last = events.at(-1)?.split("\ndata: ")[1];
   return { events, last: last && JSON.parse(last), booked, anthropic, logged: lines.join("\n") };
 }
+/** Die Zeitgrenze der Antwort kommt nach 100 ms statt nach 130 s. */
+async function withShortLimit<T>(run: () => Promise<T>): Promise<T> {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout =
+    ((then: () => void, ms?: number) => real(then, ms === 130_000 ? 100 : ms)) as typeof setTimeout;
+  return await run().finally(() => globalThis.setTimeout = real);
+}
 const answerOf = async (...content: Block[]) => (await research([{ content, ...used(1) }])).last.answer;
 
 Deno.test("Recherche: An Claude gehen nur die Regeln und die Frage", async () => {
@@ -168,13 +175,17 @@ Deno.test("Recherche: Text nur hinter der letzten Suche, Quellen nur aus dessen 
     text("Das reicht noch nicht.", cites("https://dazwischen.example")),
     ...search("2"),
     text("Kleine Studien"),
-    text(" zeigen wenig.\n\n", cites(SOURCE, " \u202eEi\u200bns\n"), cites(other, null)),
+    text(
+      " zeigen wenig.\n\n",
+      cites(SOURCE, " \u202eMagnesium\u00admangel\u0000im\nAlter\n"),
+      cites(other, null),
+    ),
     text("  \nMehr hilft nicht mehr.", cites(SOURCE, "Eins, noch einmal"), cites("http://offen.example")),
     text("", { type: "char_location", url: "https://anders.example" }),
   );
   assertEquals(result, {
     paragraphs: ["Kleine Studien zeigen wenig.", "Mehr hilft nicht mehr."],
-    sources: [{ title: "Ei ns", url: SOURCE }, { url: other }],
+    sources: [{ title: "Magnesiummangel im Alter", url: SOURCE }, { url: other }],
     is_cut: false,
   });
 });
@@ -206,6 +217,23 @@ Deno.test("Recherche: Verweis auf 112 oder TelefonSeelsorge ergibt needs_help, w
     const cited = await answerOf(alone, ...search(), text("Belegt.", cites(SOURCE)));
     assertEquals([cited.paragraphs, cited.needs_help], [["Belegt."], true]);
     assert(fits(cited, FORM), "needs_help steht im Vertrag");
+  }
+  // Auch wenn die Antwort nicht zu Ende kommt. Gebucht wird und im Protokoll steht dasselbe wie ohne den Hinweis.
+  const paused: Reply = { content: [text("Wähle 112."), ...search()], stop: "pause_turn", ...used(1) };
+  const halves: Block[] = [text("Wähle die 112. Danach kommt noch viel mehr Text.")];
+  const unfinished: [Reply[], string, Json][] = [
+    [[{ content: halves, stop: "refusal", ...used(0) }], "refused", usage(0)],
+    [[paused, paused], "unavailable", usage(2, 2)],
+    [[paused, { status: 529, type: "overloaded_error", message: "x" }], "overloaded", usage(1)],
+    [[{ content: halves, then: "end" }], "unavailable", RESERVED],
+    [[{ content: halves, then: { error: "api_error", message: "x" } }], "unavailable", RESERVED],
+    [[{ content: halves, then: "hang" }], "timeout", RESERVED],
+  ];
+  for (const [replies, code, bill] of unfinished) {
+    const { last, booked, logged } = await withShortLimit(() => research(replies));
+    const answer = { paragraphs: [], sources: [], is_cut: false, needs_help: true };
+    assertEquals([last.type, last.answer, booked], ["done", answer, bill], code);
+    assertStringIncludes(logged, `"code":"${code}"`);
   }
   for (const words of ["Ruf (112) an", "Notruf: 112.", "0800/1110111", "0800 111 0 222"]) {
     assertEquals((await answerOf(text(words))).needs_help, true, words);
@@ -298,6 +326,11 @@ Deno.test("Recherche: Reißt der Strom ab, bleibt die ganze Reservierung stehen,
   const silent: Reply = { content: search(), stop: "pause_turn" };
   assertEquals((await research([silent, { content: GOOD }])).booked, usage(3, 2));
   assertEquals((await research([paused, { content: GOOD }])).booked, usage(3, 2));
+  // Fehlt auch die Eingabe am Ende, sind die gelesenen Treffer unbekannt.
+  const unknown: Reply = { content: GOOD, finalUsage: { input_tokens: undefined } };
+  for (const replies of [[unknown], [paused, unknown], [{ ...unknown, ...used(1) }]]) {
+    assertEquals((await research(replies)).booked, RESERVED);
+  }
   // Ohne Suche fehlt die Zahl zu Recht.
   assertEquals((await research([{ content: [text("Aus dem Kopf.")] }])).booked, usage(0));
 });
@@ -339,7 +372,8 @@ const prices = (model: string) =>
 
 Deno.test("Recherche: Nach der Migration aus, und die Reservierung deckt drei Suchen und zwei volle Aufrufe", () => {
   // Eingeschaltet wird sie von Hand.
-  assertStringIncludes(sql("0009_recherche"), "values ('research', 'off') ");
+  const always = "values ('research', 'off')\non conflict (key) do update set value = excluded.value;";
+  assertStringIncludes(sql("0009_recherche"), always);
   const reserved = number(sql("0002_kontingent"), /\('research', 'claude-sonnet-5-6', (\d+)\)/);
   const each = number(sql("0009_recherche"), /search bigint not null default (\d+)/);
   const [input, output] = prices("claude-sonnet-5-6");

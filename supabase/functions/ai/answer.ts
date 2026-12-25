@@ -16,7 +16,7 @@ import { type Attribution, forgetUnknownProfile } from "../_shared/profile.ts";
 import { accountState, finishRequest } from "../_shared/quota.ts";
 import { Call, total } from "./bill.ts";
 import type { Question } from "./question.ts";
-import { messageOf, type Research, researchOf } from "./research.ts";
+import { messageOf, NOTHING_FOUND, pointsToHelp, type Research, researchOf } from "./research.ts";
 import { type CallParams, callParams, LIMITS, MAX_SEARCHES } from "./params.ts";
 
 /** Supabase beendet den Worker im kostenlosen Tarif nach 150 s, vorher muss gebucht sein. Kürzer nur im Test. */
@@ -73,6 +73,8 @@ class Running {
   #timedOut = false;
   #hungUp = false;
   #anthropicId: string | null = null;
+  /** Was Claude in dieser Recherche selbst geschrieben hat, über alle Aufrufe. */
+  #written = "";
 
   constructor(readonly job: Job) {
     this.#params = callParams(job.question, job.attribution);
@@ -174,6 +176,8 @@ class Running {
     } catch (caught) {
       error = this.asError(caught);
     }
+    // Der Hinweis auf Hilfe geht jedem Fehler vor. Im Protokoll steht trotzdem der Fehler.
+    if (pointsToHelp(this.#written)) research = { ...(research ?? NOTHING_FOUND), needs_help: true };
     if (this.#hungUp) [end, error] = ["hung_up", undefined];
 
     await this.book();
@@ -184,7 +188,7 @@ class Running {
       request_id: this.#anthropicId,
       user: this.job.userId,
     });
-    const last = error ? errorBody(error) : {
+    const last = error && !research ? errorBody(error) : {
       type: "done",
       ...(research ? { answer: research } : { revision }),
       ...await this.#quota(),
@@ -259,7 +263,12 @@ class Running {
     try {
       for (const next of [() => Promise.resolve(first), () => this.call()]) {
         const events: string[] = [];
-        const end = await this.#relay(await next(), ({ data }) => void events.push(data));
+        const end = await this.#relay(await next(), ({ event, data }) => {
+          events.push(data);
+          if (event !== "content_block_delta") return;
+          const { delta } = JSON.parse(data) as Anthropic.RawContentBlockDeltaEvent;
+          if (delta.type === "text_delta") this.#written += delta.text;
+        });
         if (end === "refusal") throw new ApiError("refused");
         content.push(...(await messageOf(events)).content);
         const form = this.job.question.contract.aktionen.research!.answer;

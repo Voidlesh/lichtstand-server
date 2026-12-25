@@ -11,6 +11,7 @@ export class Call {
   #refused = false;
   #searches: number | null = null;
   #hasResults = false;
+  #hasFinalInput = false;
 
   /** `maxSearches`: so oft darf der Aufruf im Netz suchen. */
   constructor(readonly maxOutput: number, readonly maxSearches = 0) {}
@@ -42,6 +43,7 @@ export class Call {
         cache_read: usage.cache_read_input_tokens ?? this.#input.cache_read,
       };
     }
+    this.#hasFinalInput = typeof usage.input_tokens === "number";
     this.#output = usage.output_tokens;
     this.#searches = usage.server_tool_use?.web_search_requests ?? null;
   }
@@ -58,6 +60,8 @@ export class Call {
 
   usage(): Usage | null {
     if (this.#refused) return NOTHING;
+    // Die Eingabe vom Anfang enthält die Treffer nicht.
+    if (this.#hasResults && !this.#hasFinalInput) return null;
     if (this.#input && this.#output !== null) {
       return { ...this.#input, output: this.#output, searches: this.#searches ?? 0 };
     }
