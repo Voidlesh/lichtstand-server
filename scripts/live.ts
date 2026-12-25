@@ -163,7 +163,7 @@ async function checkAi(token: string, userId: string): Promise<void> {
   const { ai } = await checkSwitches();
   if (ai === "off") {
     check("ai ausgeschaltet", await ask(token, await example("anfrage-erste-frage")), [503, "ai_off"]);
-  }
+  } else print("–       ai ausgeschaltet: nicht geprüft, der Schalter steht nicht auf off");
   // Nach dem Löschen des Kontos trägt eine Buchung keine Kennung mehr, deshalb jetzt.
   check("nichts reserviert oder gebucht", await rowsOf("requests", userId), 0);
 }

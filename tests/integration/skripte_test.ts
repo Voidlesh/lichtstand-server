@@ -1,5 +1,5 @@
 // Die Skripte des Betreibers, so aufgerufen wie von Hand.
-import { assert, assertEquals, assertMatch } from "@std/assert";
+import { assert, assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 import {
   API,
   begin,
@@ -91,7 +91,8 @@ test("live.ts: am Stapel alles grün, nichts bleibt, ohne Bestätigung geschieht
     const { code, stdout, stderr } = await live(new URL(API).host).output();
     const text = new TextDecoder().decode(stdout) + new TextDecoder().decode(stderr);
     assertEquals([code, text.trim().split("\n").at(-1)], [0, "alles grün"], text);
-    assertEquals(text.includes("ai ausgeschaltet"), ai === "off");
+    assertStringIncludes(text, `${ai === "off" ? "ok    " : "–     "}  ai ausgeschaltet`);
+    assertEquals(text.includes("nicht geprüft"), ai === "on");
     for (const secret of [SECRET, PUBLISHABLE, "eyJ"]) assert(!text.includes(secret));
     const [booked] = await sql`select count(*) as n from public.requests`;
     assertEquals(booked!.n, 0);
