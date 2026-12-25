@@ -3,6 +3,7 @@
 //   deno task gegenprobe "Wort"     nur Schutzstellen, deren Name das Wort enthält
 import { print } from "../scripts/_werkzeug.ts";
 import { callFunction, sql, until } from "./integration/_hilfe.ts";
+import { CONTRACTS } from "../vertrag/fassungen.ts";
 
 interface Probe {
   guard: string;
@@ -71,7 +72,9 @@ function editFile(
 
 /** Ergebnisse zählen gegen jede gehaltene Fassung, deshalb muss die Stelle in allen fehlen. */
 const inEveryContract = (from: string, to: string) =>
-  ["1", "2"].map((n) => editFile(`../../vertrag/${n}/aktionen.json`, from, to, { restart: false })).reduce(
+  Object.keys(CONTRACTS).map((n) =>
+    editFile(`../../vertrag/${n}/aktionen.json`, from, to, { restart: false })
+  ).reduce(
     both,
   );
 
@@ -793,8 +796,8 @@ const probes: Probe[] = [
     test: "Hinweise schreibt der Server",
     ...editFile(
       "mcp/filter.ts",
-      "          GUIDE,\n",
-      "          GUIDE,\n          stored[0]!.data.guide,\n",
+      "          UNITS,\n",
+      "          UNITS,\n          stored[0]!.data.guide,\n",
       {
         restart: false,
       },
@@ -1450,7 +1453,7 @@ const probes: Probe[] = [
     guard: "Alte Übersicht zählt gegen jede gehaltene Fassung",
     file: "unit/ki",
     test: "Nach einem Update",
-    ...editFile("ai/results.ts", "|| contracts.some(", "|| contracts.slice(-1).some(", { restart: false }),
+    ...editFile("ai/results.ts", "=> contracts.some(", "=> contracts.slice(-1).some(", { restart: false }),
   },
   {
     guard: "Alte Werkzeugnamen bleiben im Verlauf erlaubt",
@@ -1493,6 +1496,92 @@ const probes: Probe[] = [
     ...editFile("ai/results.ts", "new Set(contracts.flatMap(", "new Set(contracts.slice(0, 1).flatMap(", {
       restart: false,
     }),
+  },
+  {
+    guard: "Übersicht mit nur einer Liste geht durch",
+    file: "unit/ki",
+    test: "Übersicht: Jede Auswahl",
+    ...editFile("ai/results.ts", "start + object.length", "start + 1", { restart: false }),
+  },
+  {
+    guard: "Mehrere Objekte in einer Zeile werden einzeln geprüft",
+    file: "unit/ki",
+    test: "Übersicht: Jede Auswahl",
+    ...editFile(
+      "ai/results.ts",
+      "rest = rest.slice(start + object.length);",
+      "return true;",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Klammern in Texten der Übersicht zählen nicht",
+    file: "unit/ki",
+    test: "Übersicht: Jede Auswahl",
+    ...editFile("ai/results.ts", `/"(?:[^"\\\\]|\\\\.?)*(?:"|$)|[{}]/gs`, "/[{}]/gs", { restart: false }),
+  },
+  {
+    guard: "Beschreibung im Vertrag nennt Gekürztes",
+    file: "unit/lesen",
+    test: "Beschreibungen:",
+    ...editFile(
+      "../../vertrag/3/aktionen.json",
+      ", oder ältere Mahlzeiten wurden beim Übertragen gekürzt",
+      "",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Gekürzte Ernährung gilt nicht als nicht eingetragen",
+    file: "unit/lesen",
+    test: "Beim Übertragen gekürzt: Die KI",
+    ...editFile("mcp/filter.ts", "(note || isShortened(area)) && GUIDES_CUT[name] || ", "", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Vom Server Gekürztes gilt nicht als nicht gemessen",
+    file: "unit/lesen",
+    test: "Zu lang:",
+    ...editFile("mcp/filter.ts", "note || cut ? MAYBE_CUT", "cut ? MAYBE_CUT", { restart: false }),
+  },
+  {
+    guard: "Gekürztes gilt nicht als nicht gemessen",
+    file: "unit/lesen",
+    test: "Beim Übertragen gekürzt: Die KI",
+    ...editFile("mcp/filter.ts", "data.is_shortened === true", "false", { restart: false }),
+  },
+  {
+    guard: "Hinweis auf Gekürztes ersetzt den anderen nicht",
+    file: "unit/lesen",
+    test: "Zu lang:",
+    ...editFile("mcp/filter.ts", '[note, cut].filter(Boolean).join(" ")', "cut ?? note", { restart: false }),
+  },
+  {
+    guard: "Weggelassene Kraftwerte sind keine leere Liste",
+    file: "unit/lesen",
+    test: "Beim Übertragen gekürzt: Fehlen",
+    ...editFile("mcp/filter.ts", "if (!strength && is_shortened === true)", "if (false)", { restart: false }),
+  },
+  {
+    guard: "Neue Einflüsse des Vertrags fallen auf",
+    file: "unit/lesen",
+    test: "Einflüsse: Jeder Name",
+    ...editFile("mcp/filter.ts", '  "Magermasse",\n', "", { restart: false }),
+  },
+  {
+    guard: "Schema 1 der Bereiche gilt weiter",
+    file: "unit/lesen",
+    test: "Bereiche: Die Beispiele",
+    ...editFile("_shared/areas.ts", "contract.schema === schema", "contract.schema > 1", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Wartendes gilt nicht als erledigt",
+    file: "unit/ki",
+    test: "Was auf die Person wartet",
+    ...editFile("ai/prompts/chat.md", ", bis ein Hinweis der App etwas anderes sagt", "", { restart: false }),
   },
   {
     guard: "Entfernte Einheit nicht noch einmal ändern",

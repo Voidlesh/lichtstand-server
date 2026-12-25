@@ -2,7 +2,7 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
 import type { AreaData, StoredArea } from "../../supabase/functions/_shared/areas.ts";
 import type { Json } from "../../supabase/functions/_shared/body.ts";
-import { newestContract } from "../../supabase/functions/_shared/catalog.ts";
+import { type Contract, newestContract } from "../../supabase/functions/_shared/catalog.ts";
 import { canonical, REPORTS } from "../../supabase/functions/_shared/changes.ts";
 import { fits, type Schema } from "../../supabase/functions/_shared/schema.ts";
 import { isAllowedResult } from "../../supabase/functions/ai/results.ts";
@@ -12,10 +12,11 @@ import { mismatch } from "../../supabase/functions/mcp/mismatch.ts";
 import { requirePossible } from "../../supabase/functions/mcp/possible.ts";
 import { toolsFor } from "../../supabase/functions/mcp/mcp.ts";
 import { AREAS } from "../../vertrag/bereiche.ts";
+import { CONTRACTS } from "../../vertrag/fassungen.ts";
 
 const contract = newestContract();
 const NUMBER = contract.aktionen.contract;
-const ALL = Object.keys(AREAS[1].areas);
+const ALL = Object.keys(AREAS[NUMBER as keyof typeof AREAS].areas);
 const { calls } = JSON.parse(
   Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/aufrufe.json`, import.meta.url)),
 ) as { calls: { name: string; input: Json; valid: boolean }[] };
@@ -68,8 +69,10 @@ Deno.test("Werkzeuge: Schreibrecht je Bereich, ohne eines gibt es keine Spur dav
     ).map(({ id }) => id);
   assertEquals(tools([]), []);
   // Diagramm und Gedächtnis gehören dem Assistenten in der App, auch mit allen Rechten.
-  const all = toolsFor({ areas: ALL, write_areas: ALL }, contract).map(({ id }) => id);
-  for (const id of ["show_chart", "remember", "forget"]) assertFalse(all.includes(id), id);
+  for (const held of Object.values(CONTRACTS as Record<number, Contract>)) {
+    const all = toolsFor({ areas: ALL, write_areas: ALL }, held).map(({ id }) => id);
+    for (const id of ["show_chart", "remember", "forget"]) assertFalse(all.includes(id), id);
+  }
   assertEquals(new Set(tools(["journal"])), new Set(["get_changes", "set_journal_entry", "undo_change"]));
   assertEquals(
     new Set(tools(["nutrition"])),

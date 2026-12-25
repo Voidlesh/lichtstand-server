@@ -8,7 +8,7 @@ export type { Persona };
  * Bei jeder Änderung an chat.md oder personas.ts um 1 erhöhen: Laufende Gespräche bekommen dann
  * `revision_changed`, statt an ungültigen Denkblöcken zu scheitern. ki_test.ts merkt es, wenn es fehlt.
  */
-export const PROMPT_NUMBER = 3;
+export const PROMPT_NUMBER = 4;
 
 const read = (name: string) => Deno.readTextFileSync(new URL(`./prompts/${name}`, import.meta.url)).trim();
 const CHAT = read("chat.md");

@@ -42,7 +42,7 @@ const BODY_AGE = [
  * Einflüsse, die nicht aus dem Journal stammen, mit den Namen aus `BioAlter.swift`. Alles andere gilt ohne Journal als
  * nicht freigegeben, auch ein Name, den der Server noch nicht kennt.
  */
-const MARKERS = [
+export const MARKERS = [
   "Schlafdauer",
   "Schlafregelmäßigkeit",
   "Schritte",
@@ -60,7 +60,10 @@ const withoutJournal = (age: Json): Json => ({
   ...Array.isArray(age.markers) && { markers: age.markers.filter(({ name }) => MARKERS.includes(name)) },
 });
 
-const GUIDE = "Fehlende Werte wurden nicht gemessen, sie sind nicht 0. Einheiten stehen im Feldnamen.";
+const NOT_MEASURED = "Fehlende Werte wurden nicht gemessen, sie sind nicht 0.";
+/** Statt `NOT_MEASURED`, wenn etwas gekürzt ist: Dann kann ein Wert fehlen, den es gibt. */
+const MAYBE_CUT = "Fehlende Werte sind nicht 0.";
+const UNITS = "Einheiten stehen im Feldnamen.";
 
 /** Hinweise für die KI. Was die App dazu schickt, verwirft der Server: Es käme sonst als Anweisung an. */
 const GUIDES: Record<string, string> = {
@@ -76,6 +79,11 @@ const GUIDES: Record<string, string> = {
   journal:
     "value: yes_no 1 oder 0, scale 1 bis 5, amount Menge. insights zeigen Unterschiede, keine Ursachen. not_shared zählt eigene, nicht freigegebene Einträge.",
   body: "Eine Schätzung aus Alltag, Schlaf und Fitness, keine Untersuchung. years negativ macht jünger.",
+};
+
+/** Ersetzt den Hinweis in `GUIDES`, wenn der Bereich gekürzt ist. Hier steht nie, etwas sei nicht eingetragen. */
+const GUIDES_CUT: Record<string, string> = {
+  nutrition: "Ein Tag ohne kcal oder ohne Mahlzeiten heißt nicht gefastet. goals sind die Tagesziele.",
 };
 
 const pick = (from: Json, names: string[]): Json =>
@@ -94,6 +102,7 @@ export function read(
   // Der älteste Stand zählt, sonst wirkten alte Werte frisch.
   const oldest = stored.reduce((a, b) => ageOf(a, now) >= ageOf(b, now) ? a : b);
   const minutes = Math.floor(ageOf(oldest, now) / 60_000);
+  const cut = shortened(areas);
   const answer = (data: Json, note?: string, partial_day?: string) =>
     JSON.stringify(
       {
@@ -103,15 +112,18 @@ export function read(
         ...partial_day && { partial_day },
         freshness_note: [freshness(minutes), nothingToday(areas, now)].filter(Boolean).join(" "),
         guide: [
-          GUIDE,
+          note || cut ? MAYBE_CUT : NOT_MEASURED,
+          UNITS,
           ...pending > 0 ? ["pending_changes: So viele deiner Änderungen stehen noch nicht in data."] : [],
           ...partial_day ? ["partial_day ist noch nicht vollständig."] : [],
-          ...[...areas.keys()].map((area) => GUIDES[area]),
+          ...[...areas].map(([name, area]) =>
+            (note || isShortened(area)) && GUIDES_CUT[name] || GUIDES[name]
+          ),
         ].join(" "),
         ...areas.size > 1 && {
           area_as_of: Object.fromEntries([...areas].map(([name, { data }]) => [name, data.as_of])),
         },
-        ...note && { note },
+        ...(note || cut) && { note: [note, cut].filter(Boolean).join(" ") },
         ...pending > 0 && { pending_changes: pending },
         data,
       },
@@ -147,6 +159,17 @@ export function read(
       kept.some(({ date }) => date === data.today) ? data.today : undefined,
     );
   return longestThatFits(rows, build);
+}
+
+const isShortened = ({ data }: StoredArea): boolean => data.is_shortened === true;
+
+/** Was nicht mehr hineinpasste, lässt das iPhone weg und meldet es mit `is_shortened`. */
+function shortened(areas: Map<string, StoredArea>): string | null {
+  const names = [...areas].filter(([, area]) => isShortened(area)).map(([name]) => name);
+  if (names.length === 0) return null;
+  const where = areas.size > 1 ? ` bei ${names.join(", ")}` : "";
+  return `Beim Übertragen gekürzt${where}: Ältere Einträge können fehlen. ` +
+    "Das heißt nicht, dass damals nichts gemessen oder eingetragen wurde.";
 }
 
 /** Geht die Uhr des iPhones vor, zählt der Zeitpunkt der Übertragung. */
@@ -209,7 +232,12 @@ function isDay(value: unknown): boolean {
   return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
 }
 
-function strength({ strength }: Json, exercise: unknown): Json {
+function strength({ strength, is_shortened }: Json, exercise: unknown): Json {
+  if (!strength && is_shortened === true) {
+    throw new Refusal(
+      "Die Kraftwerte passten beim letzten Übertragen nicht mehr hinein. Bitte in der App ansehen.",
+    );
+  }
   const all = (strength ?? { exercises: [] }) as { exercises: { exercise_id: string }[] };
   if (exercise === undefined) return all;
   return { exercises: all.exercises.filter(({ exercise_id }) => exercise_id === exercise) };

@@ -15,7 +15,7 @@ export interface AreaContract {
 
 /**
  * Der Inhalt eines Bereichs, geprüft beim Hereinkommen. Die Teile stehen in `vertrag/<Nummer>/bereiche.json`. `guide`
- * fehlt hier: Hinweise für die KI schreibt der Server.
+ * aus Schema 1 fehlt hier: Hinweise für die KI schreibt der Server.
  */
 export type AreaData = {
   as_of: string;
@@ -39,7 +39,7 @@ export function isArea(name: unknown): name is string {
   return typeof name === "string" && Object.hasOwn(newest.areas, name);
 }
 
-/** Fassung `schema` der Bereiche. Kennt der Server nur neuere, muss die App aktualisiert werden. */
+/** Fassung `schema` der Bereiche, mehrere Verträge können dieselbe haben. Kennt der Server nur neuere, muss die App aktualisiert werden. */
 export function areaSchema(area: string, schema: number): Schema {
   const contracts = Object.values(held);
   const found = contracts.find((contract) => contract.schema === schema)?.areas[area];

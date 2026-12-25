@@ -4,6 +4,7 @@
 // USAGE bei Opus:    2 100 × 4 + 1 000 × 5    + 5 000 × 0,20 + 88 × 20 = 8 400 + 5 000 + 1 000 + 1 760 = 16 160
 // Abbruch (Sonnet):  7 200 Eingabe + 6 000 × 10 = 67 200
 import { assert, assertEquals, assertFalse, assertMatch, assertNotEquals } from "@std/assert";
+import { assistantTools, newestContract } from "../../supabase/functions/_shared/catalog.ts";
 import { PROMPT_NUMBER } from "../../supabase/functions/ai/prompts.ts";
 import { CONTRACTS } from "../../vertrag/fassungen.ts";
 import type { Block, FakeAnthropic, Reply } from "../nachgestellt/anthropic.ts";
@@ -72,7 +73,8 @@ testAi("Gespräch: Aufruf wie vorgesehen, Strom unverändert, richtig gebucht", 
   assertEquals([body.model, body.max_tokens, body.output_config], ["claude-sonnet-5-6", 6000, {
     effort: "medium",
   }]);
-  assertEquals(body.tools.length, 25);
+  const toolNames = (list: { name: string }[]) => list.map(({ name }) => name);
+  assertEquals(toolNames(body.tools), toolNames(assistantTools(newestContract())));
   assert(body.tools.every((tool: Json) => tool.eager_input_streaming === true));
   assertEquals(body.system.map((block: Json) => block.cache_control), [undefined, { type: "ephemeral" }]);
   assertEquals(body.messages, [{
@@ -116,7 +118,7 @@ testAi("Jeder Beispielstrom des Vertrags kommt so an, wie er dort steht", async 
     return [...Deno.readDirSync(folder)].filter(({ name }) => name.endsWith(".sse"))
       .map(({ name }) => ({ contract, name, url: new URL(name, folder) }));
   });
-  assertEquals(streams.length, 10 + 13);
+  assertEquals(streams.length, 10 + 13 + 13);
   // Ohne das, was erst unser Server dazugibt. Diese beiden enden, ohne dass Anthropic etwas dafür sendet.
   for (const { contract, name, url } of streams.filter(({ name }) => !/zeitlimit|abgerissen/.test(name))) {
     const { token } = await newSession();
@@ -572,7 +574,7 @@ testAi(
     const answered = assistantMessage(old);
     const result = { type: "tool_result", tool_use_id: "toolu_1", content: JSON.stringify(night) };
     const messages = [...chat().messages, answered, { role: "user", content: [result] }];
-    const updated = await ask(token, chat({ messages, revision: old.last.revision }));
+    const updated = await ask(token, chat({ contract: CONTRACT, messages, revision: old.last.revision }));
     assertEquals([updated.status, updated.last.code, updated.last.revision], [
       409,
       "revision_changed",
@@ -580,7 +582,7 @@ testAi(
     ]);
     // Wie die App: Denkblöcke weg, noch einmal mit der neuen Fassung.
     answered.content = answered.content.filter(({ type }: Json) => type !== "thinking");
-    const again = await ask(token, chat({ messages, revision: REVISION }));
+    const again = await ask(token, chat({ contract: CONTRACT, messages, revision: REVISION }));
     assertEquals([again.last.type, again.last.revision], ["done", REVISION]);
     assert(names(1).includes("remember"));
   },
@@ -589,7 +591,7 @@ testAi(
 testAi("Merken, Vorschlagen und Ablehnen aus den Beispielen gehen bis zur KI durch", async (anthropic) => {
   const { token } = await newSession();
   const folder = new URL(`../../vertrag/${CONTRACT}/beispiele/`, import.meta.url);
-  for (const name of ["gedaechtnis", "gemerkt", "vorgeschlagen", "nicht-gemerkt"]) {
+  for (const name of ["gedaechtnis", "gemerkt", "vorgeschlagen", "nicht-gemerkt", "fremder-text"]) {
     const question = JSON.parse(await Deno.readTextFile(new URL(`anfrage-${name}.json`, folder)));
     const answer = await ask(token, { ...question, revision: REVISION });
     assertEquals(answer.last.type, "done", name);

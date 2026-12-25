@@ -35,18 +35,31 @@ function isOverview(value: unknown, contract: Contract, hidden: Set<string>): bo
   return schema !== undefined && fits(value, schema, hidden);
 }
 
+/** So beginnt ein JSON-Objekt mit mindestens einem Feld. `{Klammern}`, `{}` und `[1]` in einer Notiz sind nur Text. */
+const OBJECT = /\{\s*"(?:[^"\\]|\\.)*"\s*:/s;
+
+/** Das Objekt am Anfang, bis zu seiner schließenden Klammer. Klammern in Texten zählen nicht mit. */
+function firstObject(text: string): string {
+  let depth = 0;
+  for (const { 0: token, index } of text.matchAll(/"(?:[^"\\]|\\.?)*(?:"|$)|[{}]/gs)) {
+    if (token === "{") depth++;
+    if (token === "}" && --depth === 0) return text.slice(0, index + 1);
+  }
+  return text;
+}
+
 /**
- * Textblock der App vor der ersten Frage. JSON darin, als ganzer Block oder in einer Zeile, muss die Übersicht
- * sein. JSON ohne Feldnamen („[1]“ in einer Notiz) ist nur Text.
+ * Textblock der App vor der ersten Frage. Jedes JSON-Objekt darin muss die Übersicht sein, egal was daneben steht.
+ * Was nur so beginnt und kein gültiges JSON ist, wird auch abgelehnt.
  */
 export function isAllowedContext(text: string, contracts: Contract[]): boolean {
   const hidden = hiddenIn(contracts);
-  return [text, ...text.split("\n")].every((part) =>
-    ["{}", "[]"].every(([open, close]) => {
-      const json = part.slice(part.indexOf(open!), part.lastIndexOf(close!) + 1);
-      if (!/"\s*:/.test(json)) return true;
-      const value = parsed(json);
-      return value === undefined || contracts.some((contract) => isOverview(value, contract, hidden));
-    })
-  );
+  const overview = (value: unknown) => contracts.some((contract) => isOverview(value, contract, hidden));
+  let rest = text;
+  for (let start = rest.search(OBJECT); start >= 0; start = rest.search(OBJECT)) {
+    const object = firstObject(rest.slice(start));
+    if (!overview(parsed(object))) return false;
+    rest = rest.slice(start + object.length);
+  }
+  return true;
 }
