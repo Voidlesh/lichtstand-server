@@ -110,15 +110,17 @@ deno task stand                 # läuft in der CI: dasselbe, und dass eine Abwe
 
 Die Nummer allein genügt nicht, sie blieb schon einmal bei verschiedenem Inhalt gleich. Deshalb vergleicht `stand` den Inhalt, und `unit/ki_test.ts` („App: …“) schickt Antworten, wie die App sie baut, durch die echte Prüfung.
 
-Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „5.5“, für Apps mit Vertrag 1 „1.5“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
+Die Fassung eines Gesprächs ist Nummer des Vertrags und Nummer der Regeln (heute „6.6“, für Apps mit Vertrag 1 „1.6“). Ändert sich `chat.md` oder `personas.ts`, muss `PROMPT_NUMBER` steigen, ein Test erinnert daran. Laufende Gespräche bekommen dann `revision_changed`: Die App entfernt die Denkblöcke und schickt einmal neu.
 
 Bereiche haben eine eigene Nummer (`schema`): 1 bei Vertrag 1 und 2, 2 ab Vertrag 3. Angenommen wird jede, die ein gehaltener Vertrag kennt. Der Server muss eine neue Nummer kennen, bevor die App sie benutzt, sonst antwortet er 400.
 
-Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Eine neue Sperre beendet sofort jedes laufende Gespräch, in dem der Eintrag vorkommt. Apps mit älterer Fassung scheitern dann auch in neuen Gesprächen, solange sie ihn senden. Verschwindet eine Fassung (mehr als fünf), können Gespräche aus ihrer Zeit nicht weitergehen.
+Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Nummer. Der Verlauf zählt gegen alle gehaltenen Fassungen, sonst hinge ein Gespräch nach einem Update der App an seinen alten Ergebnissen. Gesperrt ist dabei, was irgendeine gehaltene Fassung sperrt (`readable_by`). Ein Feld, das eine neue Fassung streicht, geht dagegen noch durch, solange eine ältere mit diesem Feld gehalten wird. Soll es sofort weg sein, muss auch die ältere Fassung gehen. Eine neue Sperre beendet sofort jedes laufende Gespräch, in dem der Eintrag vorkommt. Apps mit älterer Fassung scheitern dann auch in neuen Gesprächen, solange sie ihn senden. Verschwindet eine Fassung (mehr als sechs), können Gespräche aus ihrer Zeit nicht weitergehen.
 
 `assistant_note` (ab Vertrag 4) ist ein Satz nur für den Assistenten in der App, der Server hängt ihn dort an die Beschreibung des Werkzeugs an. Eine verbundene KI bekommt von einem Werkzeug nur, was `toolOf` in `mcp.ts` aufzählt. Bringt ein Vertrag ein Feld mit, das der Server nicht kennt, wird ein Test rot: Dann ist zu entscheiden, wer es lesen darf.
 
-`show_chart`, `remember` und `forget` (ab Vertrag 2) und die Check-ins (`get_check_ins`, `save_check_in`, `delete_check_in`, ab Vertrag 5) hat nur der Assistent in der App. Ein Check-in ist für den Server ein gewöhnliches `chat`: Vor der Aufgabe steht ein Block „[Check-in: …]“. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
+`show_chart`, `remember` und `forget` (ab Vertrag 2) und die Check-ins (`get_check_ins`, `save_check_in`, `delete_check_in`, ab Vertrag 5) hat nur der Assistent in der App. Ein Check-in ist für den Server ein gewöhnliches `chat`: Vor der Aufgabe steht ein Block „[Check-in: …]“.
+
+`get_calendar` (ab Vertrag 6) hat ebenfalls nur der Assistent. Ein Termin besteht aus Tag, Uhrzeit und Titel, jedes andere Feld (Ort, Teilnehmer, Notiz) lehnt der Server ab. Die App speichert Termine nicht mit dem Gespräch: Beim Weiterführen steht an ihrer Stelle `conflict` mit der Bitte, neu zu lesen. Vertrag 6 entstand neben Vertrag 5 und enthält dessen Check-ins und Karten noch nicht. Das Gedächtnis liegt auf dem iPhone, der Server speichert es nicht. Ob etwas gemerkt oder nur vorgeschlagen ist und was privat bleibt, entscheidet die App.
 
 `kind: cards` (ab Vertrag 5) hat genau die Felder `kind`, `contract` und `messages`, mit einer Nachricht aus einem Text: der Kurzfassung als JSON. Sie muss Feld für Feld zu `brief` in `karten.json` passen, weitergeschickt wird sie neu geschrieben. Haiku antwortet nach `answer`, in einem Stück wie bei der Mahlzeit. Die Grenzen in `limits` und jede Zahl prüft die App.
 
@@ -194,4 +196,4 @@ Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Met
 
 ## Was noch fehlt
 
-Kalender und Recherche (S7, S8). `search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` fehlt noch, bisher geschieht es von Hand.
+Recherche (S8). `search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` fehlt noch, bisher geschieht es von Hand.

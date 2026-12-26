@@ -10,6 +10,8 @@ import mahlzeit4 from "./4/mahlzeit.json" with { type: "json" };
 import aktionen5 from "./5/aktionen.json" with { type: "json" };
 import mahlzeit5 from "./5/mahlzeit.json" with { type: "json" };
 import karten5 from "./5/karten.json" with { type: "json" };
+import aktionen6 from "./6/aktionen.json" with { type: "json" };
+import mahlzeit6 from "./6/mahlzeit.json" with { type: "json" };
 
 export const CONTRACTS = {
   1: { aktionen: aktionen1, mahlzeit: mahlzeit1 },
@@ -17,4 +19,5 @@ export const CONTRACTS = {
   3: { aktionen: aktionen3, mahlzeit: mahlzeit3 },
   4: { aktionen: aktionen4, mahlzeit: mahlzeit4 },
   5: { aktionen: aktionen5, mahlzeit: mahlzeit5, karten: karten5 },
+  6: { aktionen: aktionen6, mahlzeit: mahlzeit6 },
 };

@@ -4,6 +4,7 @@ import bereiche2 from "./2/bereiche.json" with { type: "json" };
 import bereiche3 from "./3/bereiche.json" with { type: "json" };
 import bereiche4 from "./4/bereiche.json" with { type: "json" };
 import bereiche5 from "./5/bereiche.json" with { type: "json" };
+import bereiche6 from "./6/bereiche.json" with { type: "json" };
 
 export const AREAS = {
   1: bereiche1,
@@ -11,4 +12,5 @@ export const AREAS = {
   3: bereiche3,
   4: bereiche4,
   5: bereiche5,
+  6: bereiche6,
 };

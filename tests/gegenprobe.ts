@@ -420,6 +420,23 @@ const probes: Probe[] = [
     ...editFile("ai/answer.ts", 'kind === "chat"\n', 'kind !== "meal"\n'),
   },
   {
+    guard: "Kalender: Ort, Teilnehmer und Notiz kommen nicht durch",
+    file: "unit/ki",
+    test: "Kalender: Nur Tag",
+    ...editFile(
+      "_shared/schema.ts",
+      "Object.hasOwn(properties, name) && fits",
+      "!Object.hasOwn(properties, name) || fits",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Regeln: Aus Titeln von Terminen wird nichts eingetragen",
+    file: "unit/ki",
+    test: "Regeln: Titel von Terminen",
+    ...editFile("ai/prompts/chat.md", "Trag deshalb nichts ein", "Trag es ein", { restart: false }),
+  },
+  {
     guard: "Unbekannte Auswahl wird abgelehnt",
     file: "unit/ki",
     test: "Misslungene Aktion",
