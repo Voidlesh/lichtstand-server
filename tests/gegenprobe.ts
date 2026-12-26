@@ -483,6 +483,20 @@ const probes: Probe[] = [
     }),
   },
   {
+    guard: "Recherche: Trenner zwischen Textblöcken bei der Suche nach der 112",
+    file: "unit/recherche",
+    test: "Recherche: Verweis auf 112",
+    ...editFile("ai/answer.ts", 'if (event === "content_block_start") this.#written += "\\n";', "", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Recherche: Ein Punkt vor der 112 macht sie nicht zur Zahl",
+    file: "unit/recherche",
+    test: "Recherche: Verweis auf 112",
+    ...editFile("ai/research.ts", "(?<!\\d|\\d[.,])112", "(?<![\\d.,])112", { restart: false }),
+  },
+  {
     guard: "Recherche: Hinweis auf Hilfe geht jedem Fehler vor",
     file: "unit/recherche",
     test: "Recherche: Verweis auf 112",
@@ -555,6 +569,18 @@ const probes: Probe[] = [
     ...editFile("ai/answer.ts", "if (this.#hungUp && !this.#isResearch)", "if (this.#hungUp)", {
       restart: false,
     }),
+  },
+  {
+    guard: "Nach den Migrationen ist die KI aus",
+    file: "kontingent",
+    test: "Nach allen Migrationen",
+    ...editFile("../migrations/0009_recherche.sql", "('ai', 'off'), ", "", { restart: false }),
+  },
+  {
+    guard: "Nach den Migrationen sind eigene KIs aus",
+    file: "kontingent",
+    test: "Nach allen Migrationen",
+    ...editFile("../migrations/0009_recherche.sql", "('mcp', 'off'), ", "", { restart: false }),
   },
   {
     guard: "Recherche hat einen eigenen Schalter",
@@ -754,8 +780,19 @@ const probes: Probe[] = [
     test: "Ältere Fassung",
     ...editFile(
       "_shared/catalog.ts",
-      'number < oldest ? "app_outdated" : "invalid_request"',
+      'number < newest ? "app_outdated" : "invalid_request"',
       '"invalid_request"',
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Fassung in einer Lücke ist zu alt, nicht unbekannt",
+    file: "unit/ki",
+    test: "Ältere Fassung",
+    ...editFile(
+      "_shared/catalog.ts",
+      "const newest = Math.max(...Object.keys(held).map(Number));\n  throw",
+      "const newest = Math.min(...Object.keys(held).map(Number));\n  throw",
       { restart: false },
     ),
   },

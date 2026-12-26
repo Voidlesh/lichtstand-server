@@ -265,6 +265,8 @@ class Running {
         const events: string[] = [];
         const end = await this.#relay(await next(), ({ event, data }) => {
           events.push(data);
+          // Ohne Trenner würde aus „Schritt 1.“ und „112 wählen“ die Zahl 1.112.
+          if (event === "content_block_start") this.#written += "\n";
           if (event !== "content_block_delta") return;
           const { delta } = JSON.parse(data) as Anthropic.RawContentBlockDeltaEvent;
           if (delta.type === "text_delta") this.#written += delta.text;

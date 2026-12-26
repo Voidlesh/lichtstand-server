@@ -132,7 +132,7 @@ Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Num
 - Claude sucht höchstens dreimal (`web_search_20250305`). Macht es eine Pause (`pause_turn`), geht es einmal weiter.
 - Die Antwort kommt als ein einziges Ereignis `lichtstand` mit `answer`, ohne Fassung. Bis dahin hält alle 10 s ein `: ping` die Verbindung offen.
 - Text zählt nur hinter der letzten Suche, Quellen kommen nur aus seinen Zitaten und nur mit `https`. Ohne Quelle bleiben beide Listen leer. Verweist Claude irgendwo auf die 112 oder die TelefonSeelsorge, steht trotzdem `needs_help: true` dabei, auch statt eines Fehlers bei Ablehnung, zweiter Pause, Zeitgrenze oder Abriss, und die App zeigt ihren Hilfeblock. Alle Grenzen stehen im Vertrag, was dadurch wegfällt, macht `is_cut` wahr.
-- Der Schalter `research` steht nach der Migration immer auf `off`, auch wenn er vorher an war. Dann kommt 503 `research_off`, bevor etwas gebucht oder gesendet ist.
+- Die Schalter `ai`, `mcp` und `research` stehen nach Migration 0009 immer auf `off`, auch wenn sie vorher an waren. Ist nur `research` aus, kommt 503 `research_off`, bevor etwas gebucht oder gesendet ist.
 - Die Reservierung von 0,40 $ deckt drei Suchen und zwei volle Aufrufe, solange die Treffer einer Suche höchstens 16 000 Token lang sind. Diese Länge ist angenommen, die Anleitung nennt keine (Handprüfung 23).
 
 Die Nummern 2 bis 7 waren Zwischenstände und wurden nie ausgeliefert. Der Server kennt nur 1 und 8.
@@ -158,7 +158,13 @@ Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32
 
 Veröffentlicht wird mit `supabase functions deploy --use-api` (CLI 3.8.0, ohne Docker). Am 25.12.2026 gingen so alle fünf Functions, samt der Regeln in `ai/prompts/*.md`. Die [Anleitung](https://supabase.com/docs/guides/functions/limits) sagt dagegen, dass solche Dateien damit nicht mitkommen. Deshalb danach jedes Mal `POST /functions/v1/ai` ohne Token aufrufen: 401 `unauthorized` ist richtig. Kommt 5xx, `ai` mit `--use-docker` neu veröffentlichen. Zur Größe: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
 
-Immer erst `supabase db push`, dann `functions deploy`. Umgekehrt träfen neue Functions auf alte Tabellen: Ohne Migration 0009 prüft zum Beispiel niemand den Schalter `research`, und Suchen würden nicht gebucht.
+Immer in dieser Reihenfolge:
+
+1. `supabase db push`.
+2. `deno run -EN scripts/schalter.ts` ohne Angaben: `ai`, `mcp` und `research` stehen auf `off`. Migration 0009 schaltet alle drei aus. Steht eines auf `on`, erst ausschalten.
+3. `supabase functions deploy --use-api`. Erst danach bewusst einschalten, was laufen soll.
+
+Umgekehrt träfen neue Functions auf alte Tabellen: Ohne Migration 0009 prüft zum Beispiel niemand den Schalter `research`, und Suchen würden nicht gebucht.
 
 Zwei Fallen am echten Projekt:
 
@@ -172,7 +178,7 @@ Mit `SUPABASE_URL` und `SUPABASE_SECRET_KEY` in der Umgebung:
 ```bash
 deno run -EN scripts/einladung.ts alle            # Code für eine Person, 14 Tage gültig
 deno run -EN scripts/schalter.ts ai off           # KI aus, wirkt bei der nächsten Anfrage
-deno run -EN scripts/schalter.ts research on      # Recherche im Netz an, nach der Migration ist sie aus
+deno run -EN scripts/schalter.ts research on      # Recherche im Netz an, nach Migration 0009 aus wie ai und mcp
 deno run -EN scripts/schalter.ts mcp off          # eigene KIs aus: Meldung „macht gerade Pause“, Trennen geht weiter
 deno run -EN scripts/schalter.ts mcp_url https://<Projekt>.supabase.co/functions/v1/mcp   # einmal, ohne bekommt keine KI ein Token
 deno run -EN scripts/konto-loeschen.ts            # Konten zeigen, mit Kennung löschen

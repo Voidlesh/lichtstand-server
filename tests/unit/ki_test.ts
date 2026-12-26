@@ -197,6 +197,11 @@ Deno.test("Ältere Fassung bekommt ihre Werkzeuge, zu alte app_outdated", () => 
   assertEquals(assistantTools(contractOf(2, held)).map((tool) => tool.name), ["tool_2"]);
   assertEquals(code(() => contractOf(1, held)), "app_outdated");
   assertEquals(code(() => contractOf(5, held)), "invalid_request");
+  // Auch eine Lücke zwischen den gehaltenen Nummern ist zu alt: 2 bis 7 waren nur Zwischenstände.
+  for (let number = 0; number < NEWEST; number++) {
+    if (!HELD[number]) assertEquals(code(() => contractOf(number)), "app_outdated", `${number}`);
+  }
+  assertEquals(code(() => contractOf(NEWEST + 1)), "invalid_request");
 
   const question = { ...example("anfrage-erste-frage.json"), contract: 4 };
   // Nur die Frage: Eine Übersicht kennen die erfundenen Fassungen nicht.

@@ -15,7 +15,7 @@ export interface Research {
 export const NOTHING_FOUND: Research = { paragraphs: [], sources: [], is_cut: false };
 
 /** Der Notruf und die TelefonSeelsorge, so wie research.md sie nennt, auch anders gegliedert. */
-const HELP = /(?<![\d.,])112(?![\d]|[.,]\d)|telefonseelsorge|0800[\s/-]*111[\s/-]*0[\s/-]*(111|222)/i;
+const HELP = /(?<!\d|\d[.,])112(?![\d]|[.,]\d)|telefonseelsorge|0800[\s/-]*111[\s/-]*0[\s/-]*(111|222)/i;
 
 /** `text` ist alles, was Claude selbst geschrieben hat, auch wenn die Antwort mittendrin endet. */
 export function pointsToHelp(text: string): boolean {

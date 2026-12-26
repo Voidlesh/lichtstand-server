@@ -117,6 +117,41 @@ test("Schalter fehlt oder ist unlesbar: lieber zu als offen", async () => {
   assertEquals(outcome(await begin(user)), "ok");
 });
 
+test("Nach allen Migrationen sind KI, eigene KI und Recherche aus, auch wenn sie vorher an waren", async () => {
+  const folder = new URL("../../supabase/migrations/", import.meta.url);
+  const files = [...Deno.readDirSync(folder)].map(({ name }) => name).sort();
+  // `reset` stellt die Schalter vor jedem Test, deshalb laufen hier alle Änderungen an der Tabelle noch einmal.
+  const changes = files.flatMap((name) =>
+    Deno.readTextFileSync(new URL(name, folder)).match(
+      /^(insert into|update|delete from) public\.switches\b[^;]*;/gm,
+    ) ?? []
+  );
+  const undo = new Error("zurück");
+  const after = async (before: Record<string, string>) => {
+    let rows: { key: string; value: string }[] = [];
+    await sql.begin(async (own) => {
+      await own`delete from public.switches`;
+      for (const [at, change] of changes.entries()) {
+        await own.unsafe(change);
+        if (at > 0) continue;
+        for (const [key, value] of Object.entries(before)) {
+          await own`insert into public.switches (key, value) values (${key}, ${value})
+            on conflict (key) do update set value = excluded.value`;
+        }
+      }
+      rows = await own`select key, value from public.switches where value in ('on', 'off') order by key`;
+      throw undo;
+    }).catch((error) => {
+      if (error !== undo) throw error;
+    });
+    return Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+  };
+  // Ein neuer Schalter fällt hier auf. `sync` allein ruft keine KI auf und gibt nichts an eine heraus.
+  const expected = { ai: "off", mcp: "off", research: "off", sync: "on" };
+  assertEquals(await after({}), expected);
+  assertEquals(await after({ ai: "on", mcp: "on", research: "on" }), expected);
+});
+
 test("Recherche: nur mit eigenem Schalter, „KI aus“ geht vor, alles andere geht ohne ihn", async () => {
   const user = await newAccount();
   const research = async () => outcome(await begin(user, { kind: "research" }));

@@ -1,7 +1,8 @@
 -- Recherche im Netz: eigener Schalter, und jede Suche kostet zusätzlich zu den Token. Karten reservieren weniger.
 
--- Aus, bis jemand sie nach dieser Migration bewusst einschaltet.
-insert into public.switches (key, value) values ('research', 'off')
+-- Aus, bis jemand sie nach dieser Migration bewusst einschaltet. 0002 legt ai und mcp mit „on“ an, ein neues Projekt
+-- wäre sonst sofort offen.
+insert into public.switches (key, value) values ('ai', 'off'), ('mcp', 'off'), ('research', 'off')
 on conflict (key) do update set value = excluded.value;
 
 -- Mikrodollar je Suche: 10 $ für 1000. Quelle: platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool,

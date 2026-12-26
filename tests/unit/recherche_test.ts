@@ -8,7 +8,7 @@ import {
   assertThrows,
 } from "@std/assert";
 import type { Admin } from "../../supabase/functions/_shared/db.ts";
-import { ApiError } from "../../supabase/functions/_shared/http.ts";
+import { ApiError, isErrorCode } from "../../supabase/functions/_shared/http.ts";
 import { fits } from "../../supabase/functions/_shared/schema.ts";
 import { answer } from "../../supabase/functions/ai/answer.ts";
 import { callParams, LIMITS } from "../../supabase/functions/ai/params.ts";
@@ -218,6 +218,16 @@ Deno.test("Recherche: Verweis auf 112 oder TelefonSeelsorge ergibt needs_help, w
     assertEquals([cited.paragraphs, cited.needs_help], [["Belegt."], true]);
     assert(fits(cited, FORM), "needs_help steht im Vertrag");
   }
+  // Am Anfang eines Textblocks: Der Punkt davor gehört zum Block davor, auch über eine Pause hinweg.
+  const starts = text("112 ist jetzt die richtige Nummer.");
+  for (const before of ["Ich suche nach Erster Hilfe.", "Schritt 1."]) {
+    assertEquals((await answerOf(text(before), starts)).needs_help, true, before);
+    const resumed = await research([
+      { content: [...search(), text(before)], stop: "pause_turn", ...used(1) },
+      { content: [starts], ...used(0) },
+    ]);
+    assertEquals(resumed.last.answer.needs_help, true, `${before} Pause`);
+  }
   // Auch wenn die Antwort nicht zu Ende kommt. Gebucht wird und im Protokoll steht dasselbe wie ohne den Hinweis.
   const paused: Reply = { content: [text("Wähle 112."), ...search()], stop: "pause_turn", ...used(1) };
   const halves: Block[] = [text("Wähle die 112. Danach kommt noch viel mehr Text.")];
@@ -235,12 +245,45 @@ Deno.test("Recherche: Verweis auf 112 oder TelefonSeelsorge ergibt needs_help, w
     assertEquals([last.type, last.answer, booked], ["done", answer, bill], code);
     assertStringIncludes(logged, `"code":"${code}"`);
   }
-  for (const words of ["Ruf (112) an", "Notruf: 112.", "0800/1110111", "0800 111 0 222"]) {
+  for (
+    const words of ["Ruf (112) an", "Notruf: 112.", "Hilfe.112 anrufen", "0800/1110111", "0800 111 0 222"]
+  ) {
     assertEquals((await answerOf(text(words))).needs_help, true, words);
   }
   // Fremder Text zählt nicht, andere Zahlen auch nicht.
   const page = text("In 1120 Fällen, 112,5 mg und 0,112 g.", cites(SOURCE, "Notruf 112"));
   assertFalse("needs_help" in await answerOf(...search(), page));
+});
+
+Deno.test("Recherche: Jedes Beispiel des Vertrags hat eine Form, die der Server auch schickt", () => {
+  const folder = new URL(`../../vertrag/${NUMBER}/beispiele/`, import.meta.url);
+  const names = [...Deno.readDirSync(folder)].map(({ name }) => name).filter((name) =>
+    /^recherche-/.test(name)
+  );
+  const ends = names.map((name) => {
+    const file = Deno.readTextFileSync(new URL(name, folder));
+    if (name.endsWith(".json")) return JSON.parse(file);
+    const parts = file.split("\n\n").filter((part) => part.trim() !== "");
+    assertEquals(parts.slice(0, 2), [": start", ": ping"], name);
+    const [last, ...more] = parts.filter((part) => !part.startsWith(":"));
+    assertEquals(more, [], name);
+    // Abgerissen: Das Ende fehlt.
+    return last === undefined ? null : JSON.parse(last.replace(/^event: lichtstand\ndata: /, ""));
+  });
+  for (const [at, end] of ends.entries()) {
+    if (end === null) continue;
+    if (end.type === "error") assert(isErrorCode(end.code), names[at]);
+    else {
+      assertEquals(end.type, "done", names[at]);
+      assert(fits(end.answer, FORM), names[at]);
+    }
+  }
+  const kinds = [
+    ends.some((end) => end?.answer?.sources.length > 0),
+    ends.some((end) => end?.answer?.needs_help),
+    ends.some((end) => end?.type === "error"),
+  ];
+  assertEquals(kinds, [true, true, true], names.join());
 });
 
 Deno.test("Recherche: Alle Grenzen kommen aus dem Vertrag, was wegfällt, steht in is_cut", async () => {
@@ -374,7 +417,7 @@ const prices = (model: string) =>
 
 Deno.test("Recherche: Nach der Migration aus, und die Reservierung deckt drei Suchen und zwei volle Aufrufe", () => {
   // Eingeschaltet wird sie von Hand.
-  const always = "values ('research', 'off')\non conflict (key) do update set value = excluded.value;";
+  const always = "('research', 'off')\non conflict (key) do update set value = excluded.value;";
   assertStringIncludes(sql("0009_recherche"), always);
   const reserved = number(sql("0002_kontingent"), /\('research', 'claude-sonnet-5-6', (\d+)\)/);
   const each = number(sql("0009_recherche"), /search bigint not null default (\d+)/);
