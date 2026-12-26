@@ -26,12 +26,15 @@ const STATUS = {
   photo_limit: 429,
   quota_used: 429,
   internal: 500,
+  // Nur als letztes Ereignis im Strom.
+  refused: 502,
   unavailable: 502,
   ai_off: 503,
   budget_used: 503,
   mcp_off: 503,
   sync_off: 503,
   overloaded: 503,
+  research_off: 503,
   timeout: 504,
 } as const;
 

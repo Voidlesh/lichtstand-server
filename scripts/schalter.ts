@@ -8,6 +8,7 @@ const allowed: Record<string, RegExp> = {
   ai: onOff,
   sync: onOff,
   mcp: onOff,
+  research: onOff,
   // Steht als `aud` in jedem Token einer KI. Ohne sie bekommt keine eines.
   mcp_url: /^https?:\/\/[a-z0-9.:-]+\/functions\/v1\/mcp$/,
   monthly_cap_microusd: amount,

@@ -2,19 +2,23 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { assistantTools } from "../_shared/catalog.ts";
 import type { Attribution } from "../_shared/profile.ts";
-import { cardsSystem, chatSystem, mealSystem } from "./prompts.ts";
+import { cardsSystem, chatSystem, mealSystem, researchSystem } from "./prompts.ts";
 import type { Question } from "./question.ts";
 
 export type CallParams = Omit<Anthropic.MessageCreateParamsNonStreaming, "stream">;
 
+/** Je Recherche, auch über eine Pause hinweg: So zählt Anthropic `max_uses`. */
+export const MAX_SEARCHES = 3;
+
 /**
  * `maxInput` in Token. Unterhalb von `countFromBytes` ist die Grenze sicher eingehalten: Kein Token ist kürzer
- * als ein Byte, dazu kommen höchstens rund 18 000 Token für Regeln, Werkzeuge und Fotos (Mahlzeit und Karten: 4 000).
+ * als ein Byte, dazu kommen höchstens rund 18 000 Token für Regeln, Werkzeuge und Fotos (sonst 4 000).
  */
 export const LIMITS = {
   chat: { countFromBytes: 60_000, maxInput: 80_000 },
   meal: { countFromBytes: 4_000, maxInput: 8_000 },
   cards: { countFromBytes: 16_000, maxInput: 20_000 },
+  research: { countFromBytes: 4_000, maxInput: 8_000 },
 } as const;
 
 export function callParams(question: Question, { profile, pseudonym }: Attribution): CallParams {
@@ -40,6 +44,18 @@ export function callParams(question: Question, { profile, pseudonym }: Attributi
       system: cardsSystem(),
       messages: question.messages,
       output_config: { effort: "low", format: { type: "json_schema", schema: contract.karten!.answer } },
+      ...attribution,
+    };
+  }
+  if (question.kind === "research") {
+    return {
+      model,
+      max_tokens: 3_000,
+      system: researchSystem(),
+      messages: question.messages,
+      // Die Grundfassung: Neuere filtern mit eigenem Code, den es für eine kurze Frage nicht braucht.
+      tools: [{ type: "web_search_20250305", name: "web_search", max_uses: MAX_SEARCHES }],
+      output_config: { effort: "low" },
       ...attribution,
     };
   }

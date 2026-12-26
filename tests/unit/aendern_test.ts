@@ -104,35 +104,22 @@ const PROPOSED =
 Deno.test("Beschreibungen: Der Satz zu shown_to_user steht beim Assistenten genau einmal", () => {
   const described = (number: number) =>
     Object.fromEntries(assistantTools(HELD[number]!).map(({ name, description }) => [name, description!]));
-  const first = ["log_drink", "set_journal_entry", "log_workout", "forget"];
-  const waiting: Record<number, string[]> = {
-    3: first,
-    4: first,
-    5: [...first, "save_routine", "undo_change", "save_check_in", "delete_check_in"],
-    6: first,
-  };
-  for (const number of [3, 4, 5, 6]) {
-    for (const [name, text] of Object.entries(described(number))) {
-      const expected = waiting[number]!.includes(name) ? 2 : 1;
-      assertEquals(text.split(PROPOSED).length, expected, `${number} ${name}`);
-    }
+  const waiting = [
+    ...["log_drink", "set_journal_entry", "log_workout", "forget"],
+    ...["save_routine", "undo_change", "save_check_in", "delete_check_in"],
+  ];
+  for (const [name, text] of Object.entries(described(NUMBER))) {
+    assertEquals(text.split(PROPOSED).length, waiting.includes(name) ? 2 : 1, name);
   }
-  // Fassung 1 bis 3 haben das Feld nicht, dort bleibt die Beschreibung, wie sie im Vertrag steht.
-  for (const number of [1, 2, 3]) {
-    for (const { id, summary, channels } of HELD[number]!.aktionen.actions) {
-      if (channels.includes("assistant")) assertEquals(described(number)[id], summary, `${number} ${id}`);
-    }
+  // Fassung 1 hat das Feld nicht, dort bleibt die Beschreibung, wie sie im Vertrag steht.
+  for (const { id, summary, channels } of HELD[1]!.aktionen.actions) {
+    if (channels.includes("assistant")) assertEquals(described(1)[id], summary, id);
   }
-  // Für den Assistenten ändert sich von 3 auf 4 nur der Text der Rücknahme.
-  assertEquals({ ...described(4), undo_change: "" }, { ...described(3), undo_change: "" });
 });
 
 Deno.test("Beschreibungen: Eine verbundene KI liest nichts, was nur für den Assistenten gilt", () => {
-  const openIn = (held: Contract) => toolsFor({ areas: ALL, write_areas: ALL }, held);
-  const noted = (number: number) =>
-    openIn(HELD[number]!).filter(({ assistant_note }) => assistant_note).length;
-  assertEquals([3, 4, 5, 6].map(noted), [0, 3, 8, 3]);
-  const open = [4, 5, 6].flatMap((number) => openIn(HELD[number]!));
+  const open = toolsFor({ areas: ALL, write_areas: ALL }, contract);
+  assertEquals(open.filter(({ assistant_note }) => assistant_note).length, 8);
   for (const action of open) {
     const tool = JSON.stringify(toolOf(action));
     assertFalse(tool.includes("shown_to_user"), action.id);
@@ -170,19 +157,12 @@ Deno.test("Beschreibungen: Ein neues Feld im Vertrag fällt auf, bevor jemand es
 });
 
 Deno.test("Beschreibungen: „bestätigt“ steht nur, wo die Person immer gefragt wird", () => {
-  /** Vertrag 4 verspricht es noch bei diesen dreien, Vertrag 5 nicht mehr. 6 entstand neben 5, auf Grundlage von 4. */
-  const early = [4, 6];
-  const known = ["save_routine", "create_plan", "undo_change"];
-  const wrong = (number: number, held: Contract) =>
+  const wrong = (held: Contract) =>
     toolsFor({ areas: ALL, write_areas: ALL }, held).filter((action) =>
       action.kind === "write" && toolOf(action).description.includes("bestätigt")
-    ).map(({ id }) => id).filter((id) =>
-      id !== "log_meal" && !(early.includes(number) && known.includes(id))
-    );
-  for (const [number, held] of Object.entries(HELD)) {
-    if (Number(number) >= 4) assertEquals(wrong(Number(number), held), [], `Vertrag ${number}`);
-  }
-  assertEquals(wrong(5, HELD[4]!), known, "derselbe Text fiele sonst auf");
+    ).map(({ id }) => id).filter((id) => id !== "log_meal");
+  assertEquals(wrong(contract), []);
+  assert(wrong(HELD[1]!).length > 0, "der Text von Fassung 1 fiele auf");
 });
 
 Deno.test("Wartet: Der Server verspricht weder, dass die Person gefragt wird, noch, dass sie es nicht wird", () => {

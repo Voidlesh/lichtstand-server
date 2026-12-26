@@ -5,6 +5,7 @@ import { CARDS_MODEL, MODELS } from "../_shared/anthropic.ts";
 import { fields, type Json, readJson, reject, text } from "../_shared/body.ts";
 import { assistantTools, type Contract, contractOf } from "../_shared/catalog.ts";
 import { ApiError } from "../_shared/http.ts";
+import { fits } from "../_shared/schema.ts";
 import { isPhoto } from "./photo.ts";
 import { isPersona, type Persona, PROMPT_NUMBER } from "./prompts.ts";
 import { briefOf, isAllowedContext, isAllowedResult } from "./results.ts";
@@ -14,7 +15,7 @@ const MAX_MESSAGES = 160;
 const MAX_IMAGES = 3;
 
 export interface Question {
-  kind: "chat" | "meal" | "cards";
+  kind: "chat" | "meal" | "cards" | "research";
   model: string;
   contract: Contract;
   revision: string;
@@ -35,6 +36,7 @@ export async function readQuestion(req: Request): Promise<Question> {
 }
 
 export function checkQuestion(value: unknown, held: Record<number, Contract> = CONTRACTS): Question {
+  if ((value as Json | null)?.kind === "research") return research(value as Json, held);
   const isCards = (value as Json | null)?.kind === "cards";
   const body = fields(
     value,
@@ -107,6 +109,21 @@ function cards(messages: unknown, contract: Contract, revision: string): Questio
     ...{ kind: "cards", model: CARDS_MODEL, persona: "calm", newImages: 0, contract, revision },
     messages: [{ role: "user", content: [{ type: "text", text: checked }] }],
     textBytes: new TextEncoder().encode(checked).length,
+  };
+}
+
+/** Nur die Frage. Sie ist frei wählbar, deshalb prüft hier niemand ihren Inhalt: Die Person hat sie gelesen und abgeschickt. */
+function research(value: Json, held: Record<number, Contract>): Question {
+  const { contract: number, question } = fields(value, ["kind", "contract", "question"]);
+  if (!Number.isInteger(number)) reject();
+  const contract = contractOf(number as number, held);
+  const form = contract.aktionen.research?.request;
+  if (!form || !fits(value, form) || text(question).trim() === "") reject();
+  return {
+    ...{ kind: "research", model: MODELS.standard, persona: "calm", newImages: 0, contract },
+    revision: `${number}.${PROMPT_NUMBER}`,
+    messages: [{ role: "user", content: [{ type: "text", text: question as string }] }],
+    textBytes: new TextEncoder().encode(question as string).length,
   };
 }
 

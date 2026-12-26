@@ -2,15 +2,24 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { type Usage, usageAfterAbort } from "../_shared/quota.ts";
 
-const NOTHING: Usage = { input: 0, cache_write: 0, cache_read: 0, output: 0 };
+const NOTHING: Usage = { input: 0, cache_write: 0, cache_read: 0, output: 0, searches: 0 };
 
 /** Ein Aufruf bei Anthropic. Solange nichts gemeldet ist, sind seine Kosten unbekannt. */
 export class Call {
-  #input: Omit<Usage, "output"> | null = null;
+  #input: Omit<Usage, "output" | "searches"> | null = null;
   #output: number | null = null;
   #refused = false;
+  #searches: number | null = null;
+  #hasResults = false;
+  #hasFinalInput = false;
 
-  constructor(readonly maxOutput: number) {}
+  /** `maxSearches`: so oft darf der Aufruf im Netz suchen. */
+  constructor(readonly maxOutput: number, readonly maxSearches = 0) {}
+
+  /** Es gab Treffer oder Fehler der Suche, aber keine Zahl dazu. */
+  get isMissingSearches(): boolean {
+    return this.#hasResults && this.#searches === null;
+  }
 
   get hasInput(): boolean {
     return this.#input !== null;
@@ -34,7 +43,14 @@ export class Call {
         cache_read: usage.cache_read_input_tokens ?? this.#input.cache_read,
       };
     }
+    this.#hasFinalInput = typeof usage.input_tokens === "number";
     this.#output = usage.output_tokens;
+    this.#searches = usage.server_tool_use?.web_search_requests ?? null;
+  }
+
+  /** Im Strom kam das Ergebnis einer Suche. */
+  searched(): void {
+    this.#hasResults = true;
   }
 
   /** Anthropic hat abgelehnt, ohne dass das Modell lief. */
@@ -44,12 +60,21 @@ export class Call {
 
   usage(): Usage | null {
     if (this.#refused) return NOTHING;
-    if (this.#input && this.#output !== null) return { ...this.#input, output: this.#output };
+    // Die Eingabe vom Anfang enthält die Treffer nicht.
+    if (this.#hasResults && !this.#hasFinalInput) return null;
+    if (this.#input && this.#output !== null) {
+      return { ...this.#input, output: this.#output, searches: this.#searches ?? 0 };
+    }
+    // Wie viele Treffer das Modell bis zum Abbruch gelesen hat, meldet niemand: Die Reservierung bleibt stehen.
+    if (this.maxSearches > 0) return null;
     return usageAfterAbort(this.#input, this.maxOutput);
   }
 }
 
-/** Summe aller Aufrufe. Ist einer unbekannt, `null`: Dann bleibt die Reservierung stehen. */
+/**
+ * Summe aller Aufrufe. Ist einer unbekannt, `null`: Dann bleibt die Reservierung stehen. Fehlt nur die Zahl der
+ * Suchen, gilt die höchste erlaubte. Sie zählt für alle Aufrufe zusammen.
+ */
 export function total(calls: Call[]): Usage | null {
   let sum = NOTHING;
   for (const call of calls) {
@@ -60,7 +85,12 @@ export function total(calls: Call[]): Usage | null {
       cache_write: sum.cache_write + usage.cache_write,
       cache_read: sum.cache_read + usage.cache_read,
       output: sum.output + usage.output,
+      searches: sum.searches + usage.searches,
     };
   }
-  return sum;
+  const assumed = Math.max(
+    0,
+    ...calls.filter((call) => call.isMissingSearches).map((call) => call.maxSearches),
+  );
+  return { ...sum, searches: Math.max(sum.searches, assumed) };
 }

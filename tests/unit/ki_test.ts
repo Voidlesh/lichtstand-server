@@ -7,6 +7,7 @@ import {
   isPersona,
   mealSystem,
   PROMPT_NUMBER,
+  researchSystem,
 } from "../../supabase/functions/ai/prompts.ts";
 import { checkQuestion } from "../../supabase/functions/ai/question.ts";
 import {
@@ -45,14 +46,6 @@ const accepted = (fn: () => unknown) => {
     return false;
   }
 };
-
-/** Die neueste Fassung mit diesem Beispiel. Vertrag 6 entstand neben Vertrag 5 und hat dessen Neues noch nicht. */
-const newestWith = (name: string) =>
-  Math.max(
-    ...NUMBERS.filter((number) =>
-      [...Deno.readDirSync(examples(number))].some((entry) => entry.name === name)
-    ),
-  );
 
 /** Die Zeile der Regeln mit diesem Wort. Fehlt sie, scheitert der Vergleich und nicht der Zugriff. */
 const ruleWith = (word: string) => rules.split("\n").find((line) => line.includes(word)) ?? "";
@@ -110,6 +103,7 @@ Deno.test("Regeln fragen nicht nach Zyklus und Laborwerten und verraten keine Nu
     rules.replace(line, "").replace(never, ""),
     ...PERSONAS.map((persona) => chatSystem(persona)[1]!.text),
     mealSystem()[0]!.text,
+    researchSystem()[0]!.text,
     cardsSystem()[0]!.text,
     ...NUMBERS.map((number) => JSON.stringify(assistantTools(contractOf(number)))),
   ].join("\n");
@@ -203,6 +197,11 @@ Deno.test("Ältere Fassung bekommt ihre Werkzeuge, zu alte app_outdated", () => 
   assertEquals(assistantTools(contractOf(2, held)).map((tool) => tool.name), ["tool_2"]);
   assertEquals(code(() => contractOf(1, held)), "app_outdated");
   assertEquals(code(() => contractOf(5, held)), "invalid_request");
+  // Auch eine Lücke zwischen den gehaltenen Nummern ist zu alt: 2 bis 7 waren nur Zwischenstände.
+  for (let number = 0; number < NEWEST; number++) {
+    if (!HELD[number]) assertEquals(code(() => contractOf(number)), "app_outdated", `${number}`);
+  }
+  assertEquals(code(() => contractOf(NEWEST + 1)), "invalid_request");
 
   const question = { ...example("anfrage-erste-frage.json"), contract: 4 };
   // Nur die Frage: Eine Übersicht kennen die erfundenen Fassungen nicht.
@@ -254,7 +253,7 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
   for (const number of NUMBERS) {
     const names = [...Deno.readDirSync(examples(number))].map(({ name }) => name)
       .filter((name) => name.startsWith("anfrage-"));
-    assertEquals(names.length, { 1: 2, 2: 6, 3: 7, 4: 7, 5: 9, 6: 9 }[number]);
+    assertEquals(names.length, { 1: 2, 8: 12 }[number]);
     for (const name of names) {
       const question = example(name, number);
       const { messages, contract } = checkQuestion(question);
@@ -263,7 +262,12 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
         question.kind === "cards" ? all.map((one) => JSON.parse(one.content[0].text)) : all;
       assertEquals(
         [content(messages), contract.aktionen.contract],
-        [content(question.messages), number],
+        [
+          question.kind === "research"
+            ? [{ role: "user", content: [{ type: "text", text: question.question }] }]
+            : content(question.messages),
+          number,
+        ],
         name,
       );
     }
@@ -272,14 +276,18 @@ Deno.test("Beispielanfragen des Vertrags werden angenommen", () => {
 
 Deno.test("Jede Fassung bekommt genau ihre Werkzeuge", () => {
   const names = (number: number) => assistantTools(contractOf(number)).map(({ name }) => name);
-  const added = ["show_chart", "remember", "forget"];
-  assertEquals(names(1).filter((name) => added.includes(name)), []);
-  assertEquals(names(2).filter((name) => !names(1).includes(name)), added);
-  for (const number of [3, 4]) assertEquals(names(number), names(2));
-  const checkIns = ["get_check_ins", "save_check_in", "delete_check_in"];
-  assertEquals(names(5).filter((name) => !names(4).includes(name)), checkIns);
-  assertEquals(names(5).filter((name) => !checkIns.includes(name)), names(4));
-  assertEquals(names(6).filter((name) => !names(4).includes(name)), ["get_calendar"]);
+  const added = names(8).filter((name) => !names(1).includes(name));
+  assertEquals(added.sort(), [
+    "delete_check_in",
+    "forget",
+    "get_calendar",
+    "get_check_ins",
+    "remember",
+    "save_check_in",
+    "show_chart",
+    "suggest_research",
+  ]);
+  assertEquals(names(1).filter((name) => !names(8).includes(name)), []);
 });
 
 /** Neueste Fassung, in der ein Werkzeug anders heißt und zwei Ergebnisse eine andere Form haben. */
@@ -656,15 +664,13 @@ Deno.test("Übersicht: Jede Auswahl an Bereichen geht durch, anderes JSON danebe
   }
 });
 
-const WITH_CARDS = newestWith("anfrage-karten.json");
-
 /** Anfrage für Karten aus dem Vertrag, die Kurzfassung und die Anfrage lassen sich ändern. */
 function cards(change: Json = {}, brief?: Json): Json {
-  const question = example("anfrage-karten.json", WITH_CARDS);
+  const question = example("anfrage-karten.json");
   if (brief) question.messages[0].content[0].text = typeof brief === "string" ? brief : JSON.stringify(brief);
   return { ...question, ...change };
 }
-const BRIEF = (): Json => JSON.parse(example("anfrage-karten.json", WITH_CARDS).messages[0].content[0].text);
+const BRIEF = (): Json => JSON.parse(example("anfrage-karten.json").messages[0].content[0].text);
 
 Deno.test("Karten: Kurzfassung geht durch, ein fremdes Feld an keiner Stelle", () => {
   assert(accepted(() => checkQuestion(cards())), "Grundlage");
@@ -735,7 +741,6 @@ Deno.test("Karten: genau eine Nachricht der Person mit genau einem Text, sonst k
   for (const number of NUMBERS.filter((number) => !HELD[number]!.karten)) {
     assertEquals(code(() => checkQuestion(cards({ contract: number }))), "invalid_request", `${number}`);
   }
-  assertEquals(NUMBERS.filter((number) => HELD[number]!.karten), [5]);
 });
 
 Deno.test("Karten: Aufruf mit Haiku, festem Schema und ohne Werkzeuge", () => {
@@ -743,7 +748,7 @@ Deno.test("Karten: Aufruf mit Haiku, festem Schema und ohne Werkzeuge", () => {
   assertEquals([params.model, params.max_tokens, params.tools], ["claude-haiku-5-5", 3_000, undefined]);
   assertEquals(params.output_config, {
     effort: "low",
-    format: { type: "json_schema", schema: HELD[WITH_CARDS]!.karten!.answer },
+    format: { type: "json_schema", schema: HELD[NEWEST]!.karten!.answer },
   });
   assertEquals(params.system, cardsSystem());
   // Im Gespräch bleibt Haiku nicht wählbar.
@@ -770,7 +775,7 @@ Deno.test("Regeln der Karten: Zahlen nur gerundet oder als Std. und Min., keine 
 });
 
 Deno.test("Check-in: Aufgabe nach dem festen Satz ist frei, auch ohne Fragezeichen, der Satz davor nicht", () => {
-  const question = example("anfrage-check-in.json", newestWith("anfrage-check-in.json"));
+  const question = example("anfrage-check-in.json");
   const content = question.messages[0].content;
   assertStringIncludes(content.at(-2).text, "[Check-in: ");
   assertFalse(content.at(-1).text.endsWith("?"), "das Beispiel endet ohne Fragezeichen");
@@ -791,7 +796,7 @@ Deno.test("Regeln zum Check-in: kommt von der App, in dieser Antwort ändert sic
 
 /** Gespräch mit Terminen aus dem Vertrag, als hätte die App das geantwortet. */
 function calendar(change: (answer: Json) => Json): Json {
-  const question = example("anfrage-kalender.json", newestWith("anfrage-kalender.json"));
+  const question = example("anfrage-kalender.json");
   const block = question.messages.at(-1).content[0];
   const answer = change(JSON.parse(block.content));
   block.content = JSON.stringify(answer);
@@ -834,7 +839,7 @@ Deno.test("Kalender: Nur Tag, Zeit und Titel, sonst nichts über einen Termin", 
 });
 
 Deno.test("Kalender: Nicht freigegeben und das Ergebnis aus einem gespeicherten Gespräch gehen durch", () => {
-  const off = example("anfrage-kalender-aus.json", newestWith("anfrage-kalender-aus.json"));
+  const off = example("anfrage-kalender-aus.json");
   assertStringIncludes(off.messages.at(-1).content[0].content, "not_shared");
   assertEquals(checkQuestion(off).messages, off.messages);
 
@@ -909,7 +914,7 @@ Deno.test("Kosten: Endzahlen, Abbruch, Ablehnung, Unbekanntes", () => {
   const done = new Call(6000);
   done.started(usage(10));
   done.ended(end(5));
-  assertEquals(total([done]), { input: 10, cache_write: 0, cache_read: 7, output: 5 });
+  assertEquals(total([done]), { input: 10, cache_write: 0, cache_read: 7, output: 5, searches: 0 });
 
   const corrected = new Call(6000);
   corrected.started(usage(10));
@@ -918,12 +923,12 @@ Deno.test("Kosten: Endzahlen, Abbruch, Ablehnung, Unbekanntes", () => {
 
   const cut = new Call(4000);
   cut.started(usage(10));
-  assertEquals(total([done, cut]), { input: 20, cache_write: 0, cache_read: 14, output: 4005 });
+  assertEquals(total([done, cut]), { input: 20, cache_write: 0, cache_read: 14, output: 4005, searches: 0 });
 
   const refused = new Call(6000);
   refused.refused();
-  assertEquals(total([refused]), { input: 0, cache_write: 0, cache_read: 0, output: 0 });
-  assertEquals(total([]), { input: 0, cache_write: 0, cache_read: 0, output: 0 });
+  assertEquals(total([refused]), { input: 0, cache_write: 0, cache_read: 0, output: 0, searches: 0 });
+  assertEquals(total([]), { input: 0, cache_write: 0, cache_read: 0, output: 0, searches: 0 });
 
   assertEquals(total([done, new Call(6000)]), null, "ein unbekannter Aufruf macht die Summe unbekannt");
 });

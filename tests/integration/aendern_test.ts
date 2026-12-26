@@ -34,7 +34,7 @@ const { calls } = shifted(JSON.parse(
 )) as { calls: { name: string; input: Json; valid: boolean }[] };
 /** Diagramm, Gedächtnis, Kalender und Check-ins hat nur der Assistent in der App. */
 const ONLY_ASSISTANT = [
-  ...["show_chart", "remember", "forget", "get_calendar"],
+  ...["show_chart", "remember", "forget", "get_calendar", "suggest_research"],
   ...["get_check_ins", "save_check_in", "delete_check_in"],
 ];
 const isOwn = ({ channels }: { channels: string[] }) => !channels.includes("mcp");

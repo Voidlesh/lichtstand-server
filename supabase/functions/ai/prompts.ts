@@ -14,6 +14,7 @@ const read = (name: string) => Deno.readTextFileSync(new URL(`./prompts/${name}`
 const CHAT = read("chat.md");
 const PHOTO = read("photo.md");
 const CARDS = read("cards.md");
+const RESEARCH = read("research.md");
 
 export function isPersona(value: unknown): value is Persona {
   return typeof value === "string" && Object.hasOwn(PERSONAS, value);
@@ -28,6 +29,10 @@ export function chatSystem(persona: Persona): Anthropic.TextBlockParam[] {
 
 export function mealSystem(): Anthropic.TextBlockParam[] {
   return [{ type: "text", text: PHOTO }];
+}
+
+export function researchSystem(): Anthropic.TextBlockParam[] {
+  return [{ type: "text", text: RESEARCH }];
 }
 
 export function cardsSystem(): Anthropic.TextBlockParam[] {

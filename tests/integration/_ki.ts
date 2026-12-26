@@ -43,20 +43,22 @@ export const meal = (content: Json[] = say("Schätze diese Mahlzeit: GEHEIM-brot
   messages: [{ role: "user", content }],
 });
 
-/** Die neueste Fassung mit Karten. */
-export const WITH_CARDS = Math.max(
-  ...Object.entries(CONTRACTS).filter(([, held]) => "karten" in held).map(([number]) => Number(number)),
-);
 const { messages: [briefing] } = JSON.parse(
   Deno.readTextFileSync(
-    new URL(`../../vertrag/${WITH_CARDS}/beispiele/anfrage-karten.json`, import.meta.url),
+    new URL(`../../vertrag/${CONTRACT}/beispiele/anfrage-karten.json`, import.meta.url),
   ),
 );
 
 export const cards = (content: Json[] = briefing.content): Json => ({
   kind: "cards",
-  contract: WITH_CARDS,
+  contract: CONTRACT,
   messages: [{ role: "user", content }],
+});
+
+export const research = (question = "GEHEIM-frage: Hilft Magnesium beim Einschlafen?"): Json => ({
+  kind: "research",
+  contract: CONTRACT,
+  question,
 });
 
 export const send = (token: string, body: unknown, init: RequestInit = {}): Promise<Response> =>

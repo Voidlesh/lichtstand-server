@@ -26,7 +26,10 @@ export const SONNET = "claude-sonnet-5-6";
 export const OPUS = "claude-opus-5-6";
 export const HAIKU = "claude-haiku-5-5";
 
-/** Offene Verbindungen des Pools sind gewollt. Jeder Test beginnt mit leeren Büchern. */
+/** Der längste Test braucht unter 20 s. */
+const TEST_LIMIT_MS = 90_000;
+
+/** Offene Verbindungen des Pools sind gewollt. Jeder Test beginnt mit leeren Büchern und endet spätestens nach 90 s. */
 export function test(name: string, fn: () => Promise<void>): void {
   Deno.test({
     name,
@@ -34,7 +37,9 @@ export function test(name: string, fn: () => Promise<void>): void {
     sanitizeResources: false,
     fn: async () => {
       await reset();
-      await fn();
+      const late = Promise.withResolvers<never>();
+      const timer = setTimeout(() => late.reject(new Error("Zeitgrenze für einen Test")), TEST_LIMIT_MS);
+      await Promise.race([fn(), late.promise]).finally(() => clearTimeout(timer));
     },
   });
 }
@@ -44,6 +49,7 @@ export async function reset(): Promise<void> {
   await setSwitch("ai", "on");
   await setSwitch("sync", "on");
   await setSwitch("mcp", "on");
+  await setSwitch("research", "off");
   await setSwitch("mcp_url", `${API}/functions/v1/mcp`);
   await setSwitch("daily_cap_microusd", "3000000");
   await setSwitch("monthly_cap_microusd", "20000000");
@@ -135,9 +141,10 @@ export async function begin(
 
 export async function finish(
   id: string,
-  { input = 0, cache_write = 0, cache_read = 0, output = 0 } = {},
+  { input = 0, cache_write = 0, cache_read = 0, output = 0, searches = undefined as number | undefined } = {},
 ): Promise<void> {
-  const usage = JSON.stringify({ input, cache_write, cache_read, output });
+  // Ohne `searches` wie eine Function von vor der Recherche.
+  const usage = JSON.stringify({ input, cache_write, cache_read, output, searches });
   await sql`select public.finish_request(${id}::uuid, ${usage}::text::jsonb)`;
 }
 

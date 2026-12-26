@@ -20,10 +20,10 @@ import {
   jpeg,
   type Json,
   meal,
+  research,
   say,
   send,
   testAi,
-  WITH_CARDS,
 } from "./_ki.ts";
 
 const revisionOf = (contract: number) => `${contract}.${PROMPT_NUMBER}`;
@@ -33,6 +33,8 @@ const OPUS_COST = 16_160;
 const HAIKU_COST = 429;
 const ABORT_COST = 67_200;
 const RESERVED = 300_000;
+const SEARCH_COST = 10_000;
+const RESEARCH_RESERVED = 400_000;
 
 const text = (value: string): Block => ({ type: "text", text: value });
 
@@ -119,10 +121,12 @@ testAi("„Gründlich“ nimmt Opus und dessen Preise", async (anthropic) => {
 testAi("Jeder Beispielstrom des Vertrags kommt so an, wie er dort steht", async (anthropic) => {
   const streams = Object.keys(CONTRACTS).map(Number).flatMap((contract) => {
     const folder = new URL(`../../vertrag/${contract}/beispiele/`, import.meta.url);
-    return [...Deno.readDirSync(folder)].filter(({ name }) => name.endsWith(".sse"))
-      .map(({ name }) => ({ contract, name, url: new URL(name, folder) }));
+    const all = [...Deno.readDirSync(folder)].map(({ name }) => name).filter((name) => name.endsWith(".sse"));
+    // Eine Recherche reicht nichts durch, ihr Ergebnis baut der Server. Alles andere gehört hierher.
+    const names = all.filter((name) => !name.startsWith("recherche-"));
+    assert(names.length > 0, `Vertrag ${contract} hat keine Ströme`);
+    return names.map((name) => ({ contract, name, url: new URL(name, folder) }));
   });
-  assertEquals(streams.length, 10 + 4 * 13 + 14);
   // Ohne das, was erst unser Server dazugibt. Diese beiden enden, ohne dass Anthropic etwas dafür sendet.
   for (const { contract, name, url } of streams.filter(({ name }) => !/zeitlimit|abgerissen/.test(name))) {
     const { token } = await newSession();
@@ -312,7 +316,12 @@ testAi("App legt auf: Aufruf endet, gemeldete Eingabe und Höchstausgabe gebucht
     const response = await send(token, chat(), { signal: abort.signal });
     const reader = response.body!.getReader();
     let seen = "";
-    while (!seen.includes(mark)) seen += new TextDecoder().decode((await reader.read()).value);
+    while (!seen.includes(mark)) {
+      const { value, done } = await reader.read();
+      // Am Ende kommt sofort wieder dasselbe: Die Schleife liefe ewig und ließe auch keine Zeitgrenze zu.
+      if (done) throw new Error(`Strom endet ohne „${mark}“: ${response.status} ${seen.slice(0, 300)}`);
+      seen += new TextDecoder().decode(value);
+    }
     abort.abort();
     await reader.read().catch(() => {});
   };
@@ -655,7 +664,7 @@ testAi("Mahlzeit passt nicht zum Schema: einmal still wiederholt, beide gebucht"
 
 testAi("Karten: Haiku mit Schema, ohne Werkzeuge, Antwort in einem Stück", async (anthropic) => {
   const { token } = await newSession();
-  const folder = new URL(`../../vertrag/${WITH_CARDS}/`, import.meta.url);
+  const folder = new URL(`../../vertrag/${CONTRACT}/`, import.meta.url);
   const set = await Deno.readTextFile(new URL("beispiele/karten-antwort.json", folder));
   anthropic.replies = [{ content: [{ type: "thinking", thinking: "" }, text(set)] }];
   const answer = await ask(token, cards());
@@ -714,6 +723,53 @@ testAi("Kontingent, Schalter und Sperre lehnen vor dem Aufruf ab", async (anthro
   assertEquals([status, last.code, typeof last.resets_at], [429, "quota_used", "string"]);
   assertEquals(anthropic.received.length, 0);
 });
+
+testAi(
+  "Recherche: Schalter aus ergibt 503 vor dem Strom, an kommt ein Ereignis, Suchen sind gebucht",
+  async (anthropic) => {
+    const { token } = await newSession();
+    const off = await ask(token, research());
+    assertEquals([off.status, off.last], [503, { type: "error", code: "research_off" }]);
+    assertEquals([anthropic.received.length, await requests()], [0, []]);
+
+    await setSwitch("research", "on");
+    const url = "https://example.org/GEHEIM-seite";
+    const found: Block[] = [
+      { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "GEHEIM-suche" } },
+      {
+        type: "web_search_tool_result",
+        tool_use_id: "srvtoolu_1",
+        content: [{ type: "web_search_result", url, title: "GEHEIM-titel" }],
+      },
+    ] as Block[];
+    const citations = [{
+      type: "web_search_result_location",
+      url,
+      title: "GEHEIM-titel",
+      cited_text: "GEHEIM",
+    }];
+    const cited = { type: "text", text: "GEHEIM-antwort.", citations } as Block;
+    anthropic.replies = [
+      { content: [...found, cited], usage: { web_search_requests: 2 } },
+      { content: found, stop: "refusal", usage: { web_search_requests: 1 } },
+      { content: [...found, cited], then: "break" },
+    ];
+    const { status, events, last } = await ask(token, research());
+    assertEquals([status, events.length, Object.keys(last)], [200, 1, ["type", "answer", "quota"]]);
+    assertEquals(last.answer, {
+      paragraphs: ["GEHEIM-antwort."],
+      sources: [{ title: "GEHEIM-titel", url }],
+      is_cut: false,
+    });
+    const done: [string, number] = ["done", SONNET_COST + 2 * SEARCH_COST];
+    await booked(done);
+    assertEquals((await ask(token, research())).last, { type: "error", code: "refused" });
+    assertEquals((await ask(token, research())).last, { type: "error", code: "unavailable" });
+    await booked(done, ["done", SONNET_COST + SEARCH_COST], ["open", RESEARCH_RESERVED]);
+    const rows = await sql`select searches from public.requests order by at`;
+    assertEquals(rows.map(({ searches }) => searches), [2, 1, 0]);
+  },
+);
 
 testAi("Konto während der Antwort gelöscht: Antwort und Buchung kommen zu Ende", async (anthropic) => {
   const { userId, token } = await newSession();

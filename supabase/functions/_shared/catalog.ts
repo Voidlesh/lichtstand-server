@@ -40,18 +40,20 @@ export interface Contract {
       plan_units_per_call: number;
       undo_days: number;
     };
+    /** Ab Vertrag 8: Anfrage der App und das Ergebnis darauf. */
+    research?: { request: Schema; answer: Schema };
   };
   mahlzeit: Record<string, unknown>;
-  /** Ab Vertrag 5. `limits` prüft die App, das Schema der KI kennt keine Längen. */
+  /** Ab Vertrag 8. `limits` prüft die App, das Schema der KI kennt keine Längen. */
   karten?: { brief: Schema; answer: Record<string, unknown> };
 }
 
-/** Kennt der Server nur neuere Fassungen, muss die App aktualisiert werden. */
+/** Kennt der Server eine neuere Fassung, aber diese nicht, muss die App aktualisiert werden. */
 export function contractOf(number: number, held: Record<number, Contract> = CONTRACTS): Contract {
   const contract = held[number];
   if (contract) return contract;
-  const oldest = Math.min(...Object.keys(held).map(Number));
-  throw new ApiError(number < oldest ? "app_outdated" : "invalid_request");
+  const newest = Math.max(...Object.keys(held).map(Number));
+  throw new ApiError(number < newest ? "app_outdated" : "invalid_request");
 }
 
 /** Für Kanäle ohne eigene Angabe der Fassung. */

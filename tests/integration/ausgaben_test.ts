@@ -247,7 +247,11 @@ test("Preise gegen von Hand gerechnete Beispiele, angebrochene Mikrodollar aufge
     },
     { kind: "chat", model: "claude-sonnet-5-6", usage: { input: 150_000 }, cost: 300_000 },
     { kind: "chat", model: "claude-sonnet-5-6", usage: { cache_read: 1 }, cost: 1 },
+    // Jede Suche 10000 Mikrodollar, zusätzlich zu den Token.
+    { kind: "research", model: "claude-sonnet-5-6", usage: { ...usage, searches: 3 }, cost: 75_000 },
+    { kind: "research", model: "claude-sonnet-5-6", usage: { searches: 1 }, cost: 10_000 },
   ];
+  await setSwitch("research", "on");
   for (const { kind, model, usage, cost } of cases) {
     await sql`truncate public.requests, public.spend`;
     const { id } = await begin(await newAccount(), { kind, model });

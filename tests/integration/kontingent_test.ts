@@ -26,9 +26,10 @@ test("Angenommen: volle Reservierung steht sofort in requests und spend", async 
     { kind: "chat", model: SONNET, reserved: 300_000 },
     { kind: "chat", model: OPUS, reserved: 550_000 },
     { kind: "meal", model: SONNET, reserved: 300_000 },
-    { kind: "cards", model: HAIKU, reserved: 300_000 },
+    { kind: "cards", model: HAIKU, reserved: 10_000 },
     { kind: "research", model: SONNET, reserved: 400_000 },
   ];
+  await setSwitch("research", "on");
   let total = 0;
   for (const { kind, model, reserved } of cases) {
     const result = await begin(await newAccount(), { kind, model, at: "2026-12-23T12:00:00Z" });
@@ -53,6 +54,7 @@ test("Jede Ablehnung einzeln, keine bucht etwas", async () => {
       await sql`update public.accounts set blocked = true where user_id = ${user}`;
       return await begin(user, { at });
     },
+    research_off: (user) => begin(user, { kind: "research", at }),
     model_not_allowed: (user) => begin(user, { model: HAIKU, at }),
     photo_limit: async (user) => {
       await book(user, day, 0, 29);
@@ -113,6 +115,55 @@ test("Schalter fehlt oder ist unlesbar: lieber zu als offen", async () => {
     await setSwitch(key, "20000000");
   }
   assertEquals(outcome(await begin(user)), "ok");
+});
+
+test("Nach allen Migrationen sind KI, eigene KI und Recherche aus, auch wenn sie vorher an waren", async () => {
+  const folder = new URL("../../supabase/migrations/", import.meta.url);
+  const files = [...Deno.readDirSync(folder)].map(({ name }) => name).sort();
+  // `reset` stellt die Schalter vor jedem Test, deshalb laufen hier alle Änderungen an der Tabelle noch einmal.
+  const changes = files.flatMap((name) =>
+    Deno.readTextFileSync(new URL(name, folder)).match(
+      /^(insert into|update|delete from) public\.switches\b[^;]*;/gm,
+    ) ?? []
+  );
+  const undo = new Error("zurück");
+  const after = async (before: Record<string, string>) => {
+    let rows: { key: string; value: string }[] = [];
+    await sql.begin(async (own) => {
+      await own`delete from public.switches`;
+      for (const [at, change] of changes.entries()) {
+        await own.unsafe(change);
+        if (at > 0) continue;
+        for (const [key, value] of Object.entries(before)) {
+          await own`insert into public.switches (key, value) values (${key}, ${value})
+            on conflict (key) do update set value = excluded.value`;
+        }
+      }
+      rows = await own`select key, value from public.switches where value in ('on', 'off') order by key`;
+      throw undo;
+    }).catch((error) => {
+      if (error !== undo) throw error;
+    });
+    return Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+  };
+  // Ein neuer Schalter fällt hier auf. `sync` allein ruft keine KI auf und gibt nichts an eine heraus.
+  const expected = { ai: "off", mcp: "off", research: "off", sync: "on" };
+  assertEquals(await after({}), expected);
+  assertEquals(await after({ ai: "on", mcp: "on", research: "on" }), expected);
+});
+
+test("Recherche: nur mit eigenem Schalter, „KI aus“ geht vor, alles andere geht ohne ihn", async () => {
+  const user = await newAccount();
+  const research = async () => outcome(await begin(user, { kind: "research" }));
+  assertEquals([await research(), outcome(await begin(user))], ["research_off", "ok"]);
+  await setSwitch("research", "on");
+  assertEquals(await research(), "ok");
+  await setSwitch("ai", "off");
+  await setSwitch("research", "off");
+  assertEquals(await research(), "ai_off");
+  await setSwitch("ai", "on");
+  await sql`delete from public.switches where key = 'research'`;
+  assertEquals(await research(), "research_off", "fehlt der Schalter, ist sie aus");
 });
 
 test("Modell: nur erlaubte Paare, bei chat zählt die Stufe", async () => {

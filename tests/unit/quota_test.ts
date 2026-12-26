@@ -28,7 +28,7 @@ Deno.test("Unbrauchbare Fotozahl: invalid_request, ohne die Datenbank zu fragen"
 
 Deno.test("Abbruch: Höchstlänge der Ausgabe, ohne gemeldete Eingabe kein Abschluss", async () => {
   const reported = { input: 5, cache_write: 6, cache_read: 7 };
-  assertEquals(usageAfterAbort(reported, 6000), { ...reported, output: 6000 });
+  assertEquals(usageAfterAbort(reported, 6000), { ...reported, output: 6000, searches: 0 });
   assertEquals(usageAfterAbort(null, 6000), null);
 
   const { admin, calls } = fakeAdmin();

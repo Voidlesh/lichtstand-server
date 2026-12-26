@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 fail=0
 report() { echo "FEHLER: $1"; echo "$2" | sed 's/^/  /'; fail=1; }
 
-hits=$(grep -rnE '\bconsole\b' supabase/functions scripts tests --include='*.ts' | grep -vE '^(supabase/functions/_shared/log|tests/unit/log_test)\.ts:|\.on\("console",')
+hits=$(grep -rnE '\bconsole\b' supabase/functions scripts tests --include='*.ts' | grep -vE '^(supabase/functions/_shared/log|tests/unit/_protokoll)\.ts:|\.on\("console",')
 [ -n "$hits" ] && report "Protokoll außerhalb von log.ts. Lösung: log() benutzen, in Skripten print()." "$hits"
 
 hits=$(grep -rnE 'Deno\.(stdout|stderr)|String\((e|err|error|caught)\)|(e|err|error|caught)\.(message|stack|details|hint)\b' supabase/functions --include='*.ts')
