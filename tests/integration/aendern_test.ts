@@ -100,6 +100,7 @@ test("Hinweise an die KI: was überschreibt, was sich wiederholen lässt, und da
   const { body } = await mcp(token, "tools/list");
   const written = body.result.tools.filter(({ name }: Json) => isWrite(name));
   assertEquals(written.length, 9);
+  assertFalse(JSON.stringify(body).includes("shown_to_user"), "gilt nur für den Assistenten in der App");
   const adding = ["log_drink", "log_meal", "log_workout", "create_plan"];
   const repeatable = ["set_journal_entry", "set_plan_status", "undo_change"];
   for (const { name, description, annotations } of written) {

@@ -16,11 +16,7 @@ const NOTES: Record<string, string> = {
   expired: "Verfallen: Das iPhone hat es 7 Tage lang nicht übernommen.",
   undone: "Wurde wieder zurückgenommen.",
 };
-/** Solange es wartet, je nach `confirmation` im Vertrag. */
-const WAITING: Record<string, string> = {
-  none: "Noch ist nichts geändert. Lichtstand versucht es, sobald es auf dem iPhone läuft.",
-  always: "Noch ist nichts geändert. Sobald Lichtstand auf dem iPhone läuft, fragt es die Person.",
-};
+/** Für jede Aktion: Ob es die Person fragt, entscheidet erst das iPhone. */
 const MAY_ASK =
   "Noch ist nichts geändert. Es geht weiter, sobald Lichtstand auf dem iPhone läuft. Wenn nötig, fragt es dort die Person.";
 
@@ -56,9 +52,9 @@ const REFUSALS: Record<string, string> = {
 };
 
 /** Stand, wie ihn die KI sieht. */
-function shown(state: string, reason: string | null, confirmation: string): Json {
-  if (state === "discarded") return shown("rejected", "not_allowed", confirmation);
-  const note = state === "waiting" ? WAITING[confirmation] ?? MAY_ASK : NOTES[state]!;
+export function shown(state: string, reason: string | null): Json {
+  if (state === "discarded") return shown("rejected", "not_allowed");
+  const note = state === "waiting" ? MAY_ASK : NOTES[state]!;
   return {
     state: state === "waiting" ? "waiting_for_iphone" : state,
     ...reason && { reason },
@@ -78,7 +74,7 @@ export async function change(caller: ConnectionCaller, action: ContractAction, a
     }
     throw new Refusal(REFUSALS[added.code]!);
   }
-  const { state, note, ...rest } = shown(added.state, added.reason, action.confirmation);
+  const { state, note, ...rest } = shown(added.state, added.reason);
   const notes = [
     ...added.repeated ? ["Diese Änderung gab es eben schon, es ist keine zweite entstanden."] : [],
     note,
@@ -95,20 +91,16 @@ export async function change(caller: ConnectionCaller, action: ContractAction, a
 }
 
 /** Ohne Inhalte: Was in der Änderung stand, weiß der Server nach der Meldung des iPhones selbst nicht mehr. */
-export async function ownChanges(
-  { admin, connection }: ConnectionCaller,
-  actions: ContractAction[],
-): Promise<string> {
+export async function ownChanges({ admin, connection }: ConnectionCaller): Promise<string> {
   const changes = unwrap(await admin.rpc("own_changes", { p_connection: connection.id }));
   return JSON.stringify({
     changes: changes.map(({ id, action, target, state, reason, created_at }) => {
-      const confirmation = actions.find((known) => known.id === action)?.confirmation ?? "always";
       return {
         change_id: id,
         action,
         ...target && { undoes: target },
         created_at: wholeSeconds(created_at),
-        ...shown(state, reason, confirmation),
+        ...shown(state, reason),
       };
     }),
   });

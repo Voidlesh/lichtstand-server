@@ -2,20 +2,21 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
 import type { AreaData, StoredArea } from "../../supabase/functions/_shared/areas.ts";
 import type { Json } from "../../supabase/functions/_shared/body.ts";
-import { type Contract, newestContract } from "../../supabase/functions/_shared/catalog.ts";
+import { assistantTools, type Contract, newestContract } from "../../supabase/functions/_shared/catalog.ts";
 import { canonical, REPORTS } from "../../supabase/functions/_shared/changes.ts";
 import { fits, type Schema } from "../../supabase/functions/_shared/schema.ts";
 import { isAllowedResult } from "../../supabase/functions/ai/results.ts";
-import { REASONS } from "../../supabase/functions/mcp/changes.ts";
+import { REASONS, shown } from "../../supabase/functions/mcp/changes.ts";
 import { read, Refusal } from "../../supabase/functions/mcp/filter.ts";
 import { mismatch } from "../../supabase/functions/mcp/mismatch.ts";
 import { requirePossible } from "../../supabase/functions/mcp/possible.ts";
-import { toolsFor } from "../../supabase/functions/mcp/mcp.ts";
+import { toolOf, toolsFor } from "../../supabase/functions/mcp/mcp.ts";
 import { AREAS } from "../../vertrag/bereiche.ts";
 import { CONTRACTS } from "../../vertrag/fassungen.ts";
 
 const contract = newestContract();
 const NUMBER = contract.aktionen.contract;
+const HELD: Record<number, Contract> = CONTRACTS;
 const ALL = Object.keys(AREAS[NUMBER as keyof typeof AREAS].areas);
 const { calls } = JSON.parse(
   Deno.readTextFileSync(new URL(`../../vertrag/${NUMBER}/beispiele/aufrufe.json`, import.meta.url)),
@@ -69,7 +70,7 @@ Deno.test("Werkzeuge: Schreibrecht je Bereich, ohne eines gibt es keine Spur dav
     ).map(({ id }) => id);
   assertEquals(tools([]), []);
   // Diagramm und Gedächtnis gehören dem Assistenten in der App, auch mit allen Rechten.
-  for (const held of Object.values(CONTRACTS as Record<number, Contract>)) {
+  for (const held of Object.values(HELD)) {
     const all = toolsFor({ areas: ALL, write_areas: ALL }, held).map(({ id }) => id);
     for (const id of ["show_chart", "remember", "forget"]) assertFalse(all.includes(id), id);
   }
@@ -95,6 +96,89 @@ Deno.test("Werkzeuge: Schreibrecht je Bereich, ohne eines gibt es keine Spur dav
   const future = { ...first!, access: "phone_only", channels: ["mcp"] };
   const changed = { ...contract, aktionen: { ...contract.aktionen, actions: [future] } };
   assertEquals(toolsFor({ areas: ALL, write_areas: ALL }, changed), []);
+});
+
+const PROPOSED =
+  "Kommt state: shown_to_user zurück, ist es nur vorgeschlagen und noch nicht geschehen: Die Person entscheidet.";
+
+Deno.test("Beschreibungen: Der Satz zu shown_to_user steht beim Assistenten genau einmal", () => {
+  const described = (number: number) =>
+    Object.fromEntries(assistantTools(HELD[number]!).map(({ name, description }) => [name, description!]));
+  for (const number of [3, 4]) {
+    for (const [name, text] of Object.entries(described(number))) {
+      const expected = ["log_drink", "set_journal_entry", "log_workout", "forget"].includes(name) ? 2 : 1;
+      assertEquals(text.split(PROPOSED).length, expected, `${number} ${name}`);
+    }
+  }
+  // Fassung 1 bis 3 haben das Feld nicht, dort bleibt die Beschreibung, wie sie im Vertrag steht.
+  for (const number of [1, 2, 3]) {
+    for (const { id, summary, channels } of HELD[number]!.aktionen.actions) {
+      if (channels.includes("assistant")) assertEquals(described(number)[id], summary, `${number} ${id}`);
+    }
+  }
+  // Für den Assistenten ändert sich von 3 auf 4 nur der Text der Rücknahme.
+  assertEquals({ ...described(4), undo_change: "" }, { ...described(3), undo_change: "" });
+});
+
+Deno.test("Beschreibungen: Eine verbundene KI liest nichts, was nur für den Assistenten gilt", () => {
+  const open = toolsFor({ areas: ALL, write_areas: ALL }, contract);
+  assertEquals(open.filter(({ assistant_note }) => assistant_note).length, 3);
+  for (const action of open) {
+    const tool = JSON.stringify(toolOf(action));
+    assertFalse(tool.includes("shown_to_user"), action.id);
+    assertFalse(tool.includes("GEHEIM"), action.id);
+    const future = { ...action, assistant_note: "GEHEIM-assistent", mcp_hint: "GEHEIM-unbekannt" };
+    assertEquals(JSON.stringify(toolOf(future)), tool, action.id);
+  }
+});
+
+Deno.test("Beschreibungen: Ein neues Feld im Vertrag fällt auf, bevor jemand es liest", () => {
+  const known = [
+    "id",
+    "kind",
+    "title",
+    "summary",
+    "assistant_note",
+    "channels",
+    "access",
+    "area",
+    "confirmation",
+    "schema",
+    "variants",
+    "result",
+  ];
+  for (const [number, { aktionen }] of Object.entries(HELD)) {
+    for (const action of aktionen.actions) {
+      const unknown = Object.keys(action).filter((key) => !known.includes(key));
+      assertEquals(
+        unknown,
+        [],
+        `Vertrag ${number}, ${action.id}: Wer darf das lesen, Assistent oder eigene KI?`,
+      );
+    }
+  }
+});
+
+Deno.test("Beschreibungen: „bestätigt“ steht nur, wo die Person immer gefragt wird", () => {
+  /** Vertrag 4 verspricht es noch bei diesen dreien, ab Vertrag 5 gibt es keine Ausnahme. */
+  const known = ["save_routine", "create_plan", "undo_change"];
+  const wrong = (number: number, held: Contract) =>
+    toolsFor({ areas: ALL, write_areas: ALL }, held).filter((action) =>
+      action.kind === "write" && toolOf(action).description.includes("bestätigt")
+    ).map(({ id }) => id).filter((id) => id !== "log_meal" && !(number === 4 && known.includes(id)));
+  for (const [number, held] of Object.entries(HELD)) {
+    if (Number(number) >= 4) assertEquals(wrong(Number(number), held), [], `Vertrag ${number}`);
+  }
+  assertEquals(wrong(5, HELD[4]!), known, "derselbe Text fiele ab Vertrag 5 auf");
+});
+
+Deno.test("Wartet: Der Server verspricht weder, dass die Person gefragt wird, noch, dass sie es nicht wird", () => {
+  // Der ganze Wortlaut: Auch ein Zusatz fällt auf.
+  assertEquals(shown("waiting", null), {
+    state: "waiting_for_iphone",
+    note: "Noch ist nichts geändert. Es geht weiter, sobald Lichtstand auf dem iPhone läuft. " +
+      "Wenn nötig, fragt es dort die Person.",
+  });
 });
 
 Deno.test("Jeder Grund, den das iPhone melden kann, hat einen Satz, und jeder Fehler des Vertrags ist dabei", () => {

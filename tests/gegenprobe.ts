@@ -70,6 +70,8 @@ function editFile(
   return { remove: () => write(source.replace(from, to)), restore: () => write(source) };
 }
 
+const NEWEST = Math.max(...Object.keys(CONTRACTS).map(Number));
+
 /** Ergebnisse zählen gegen jede gehaltene Fassung, deshalb muss die Stelle in allen fehlen. */
 const inEveryContract = (from: string, to: string) =>
   Object.keys(CONTRACTS).map((n) =>
@@ -1525,7 +1527,7 @@ const probes: Probe[] = [
     file: "unit/lesen",
     test: "Beschreibungen:",
     ...editFile(
-      "../../vertrag/3/aktionen.json",
+      `../../vertrag/${NEWEST}/aktionen.json`,
       ", oder ältere Mahlzeiten wurden beim Übertragen gekürzt",
       "",
       { restart: false },
@@ -1594,6 +1596,58 @@ const probes: Probe[] = [
     file: "unit/aendern",
     test: "Pläne: Eine entfernte",
     ...editFile("mcp/possible.ts", "removed.has(edit.unit_id)", "removed.size > 0", { restart: false }),
+  },
+  {
+    guard: "Der Assistent bekommt den Satz nur für ihn",
+    file: "unit/aendern",
+    test: "Beschreibungen: Der Satz",
+    ...editFile("_shared/catalog.ts", "[action.summary, action.assistant_note]", "[action.summary]", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Eine verbundene KI bekommt assistant_note nicht",
+    file: "unit/aendern",
+    test: "Beschreibungen: Eine verbundene",
+    ...editFile(
+      "mcp/mcp.ts",
+      "{ id, kind, title, summary, schema }: ContractAction) {\n  return {\n",
+      "{ id, kind, title, summary, schema, ...rest }: ContractAction) {\n  return {\n    ...rest,\n",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Unbekannte Felder im Vertrag fallen auf",
+    file: "unit/aendern",
+    test: "Beschreibungen: Ein neues",
+    ...editFile(
+      `../../vertrag/${NEWEST}/aktionen.json`,
+      '"summary" : "Trägt Wasser',
+      '"mcp_hint" : "neu", "summary" : "Trägt Wasser',
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Wartendes verspricht keine Nachfrage",
+    file: "unit/aendern",
+    test: "Wartet: Der Server",
+    ...editFile(
+      "mcp/changes.ts",
+      "Wenn nötig, fragt es dort die Person.",
+      "Wenn nötig, fragt es dort die Person. Sie bestätigt es immer.",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Beschreibung verspricht keine Bestätigung",
+    file: "unit/aendern",
+    test: "Beschreibungen: „bestätigt“",
+    ...editFile(
+      `../../vertrag/${NEWEST}/aktionen.json`,
+      '"summary" : "Trägt Wasser',
+      '"summary" : "Die Person bestätigt es. Trägt Wasser',
+      { restart: false },
+    ),
   },
   {
     guard: "Diagramm und Gedächtnis nur für den Assistenten",

@@ -34,6 +34,8 @@
 | `connections` ändern nur SQL-Funktionen, die zuerst `accounts` sperren | kein `update`-Recht für `service_role`, `aendern_test.ts` (gleichzeitig), Gegenprobe |
 | Fehler an die KI nennen Stelle und Erwartung, nie den gesendeten Wert oder Feldnamen | `mismatch.ts`, `possible.ts`, `unit/aendern_test.ts`, Gegenprobe |
 | Alkohol und Rauchen stehen in `body` nur mit lesbarem Journal: Erlaubnisliste `MARKERS` | `unit/aendern_test.ts`, `aendern_test.ts`, Gegenprobe |
+| Eine verbundene KI sieht von einem Werkzeug nur die Felder, die `toolOf` nennt. `assistant_note` und neue Felder im Vertrag gehen nie von selbst hinaus | `mcp.ts`, `unit/aendern_test.ts` („Beschreibungen: …“), `aendern_test.ts`, Gegenprobe |
+| Ob die Person vor einer Änderung gefragt wird, weiß nur das iPhone. Der Hinweis zu Wartendem hat deshalb für alle Aktionen denselben festen Wortlaut. In den Beschreibungen für die eigene KI steht „bestätigt“ nur bei `log_meal`, in Vertrag 4 noch bei `save_routine`, `create_plan` und `undo_change`. Andere Umschreibungen findet der Test nicht | `changes.ts`, `unit/aendern_test.ts` („Wartet: …“, „Beschreibungen: …“), Gegenprobe |
 | Was das iPhone beim Übertragen weggelassen hat, gilt nie als nicht gemessen oder nicht eingetragen (`is_shortened`) | `filter.ts`, `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | Hinweise an die KI schreibt der Server, `guide` der App kommt nie durch | `unit/lesen_test.ts`, `sync_test.ts`, Gegenprobe |
 | `/verbinden` behält `Cross-Origin-Opener-Policy: unsafe-none`, sonst erfährt ChatGPT nichts von der Verbindung | `tests/seite` („Als Popup“), Gegenprobe |
@@ -49,4 +51,5 @@
 | Keine Schlüssel und keine Adresse eines echten Projekts im Repo | `scripts/pruefe.sh` |
 | Test-Functions werden nie veröffentlicht | `scripts/pruefe.sh`, `.gitignore` |
 | Gleiche feste Fassungen in jeder `deno.json`, Actions nur mit festem Commit | `scripts/pruefe.sh`, `deno.lock` |
+| Format, Lint, Typen und Regeln gelten nur als grün, wenn `deno task pruefen` mit „alles grün“ endet. Einzelne Befehle zählen nicht | `scripts/pruefen.sh`, derselbe Befehl in der CI |
 | Ein Test für einen Schutz wird ohne ihn rot | `deno task gegenprobe`, neuen Schutz dort eintragen |
