@@ -131,7 +131,7 @@ Mehrere Fassungen gelten nebeneinander: Eine App bekommt die Werkzeuge ihrer Num
 
 - Claude sucht höchstens dreimal (`web_search_20250305`). Macht es eine Pause (`pause_turn`), geht es einmal weiter.
 - Die Antwort kommt als ein einziges Ereignis `lichtstand` mit `answer`, ohne Fassung. Bis dahin hält alle 10 s ein `: ping` die Verbindung offen.
-- Text zählt nur hinter der letzten Suche, Quellen kommen nur aus seinen Zitaten und nur mit `https`. Ohne Quelle bleiben beide Listen leer. Verweist Claude irgendwo auf die 112 oder die TelefonSeelsorge, steht trotzdem `needs_help: true` dabei, auch statt eines Fehlers bei Ablehnung, zweiter Pause, Zeitgrenze oder Abriss, und die App zeigt ihren Hilfeblock. Alle Grenzen stehen im Vertrag, was dadurch wegfällt, macht `is_cut` wahr.
+- Text zählt nur hinter der letzten Suche, Quellen kommen nur aus seinen Zitaten und nur mit `https`. Ohne Quelle bleiben beide Listen leer. Verweist Claude irgendwo auf die 112 oder die TelefonSeelsorge, steht trotzdem `needs_help: true` dabei (nicht bei Mengen wie „112 g“), auch statt eines Fehlers bei Ablehnung, zweiter Pause, Zeitgrenze oder Abriss, und die App zeigt ihren Hilfeblock. Alle Grenzen stehen im Vertrag, was dadurch wegfällt, macht `is_cut` wahr.
 - Die Schalter `ai`, `mcp` und `research` stehen nach Migration 0009 immer auf `off`, auch wenn sie vorher an waren. Ist nur `research` aus, kommt 503 `research_off`, bevor etwas gebucht oder gesendet ist.
 - Die Reservierung von 0,40 $ deckt drei Suchen und zwei volle Aufrufe, solange die Treffer einer Suche höchstens 16 000 Token lang sind. Diese Länge ist angenommen, die Anleitung nennt keine (Handprüfung 23).
 
@@ -161,15 +161,16 @@ Veröffentlicht wird mit `supabase functions deploy --use-api` (CLI 3.8.0, ohne 
 Immer in dieser Reihenfolge:
 
 1. `supabase db push`.
-2. `deno run -EN scripts/schalter.ts` ohne Angaben: `ai`, `mcp` und `research` stehen auf `off`. Migration 0009 schaltet alle drei aus. Steht eines auf `on`, erst ausschalten.
+2. Beim ersten Mal `deno run -EN scripts/schalter.ts` ohne Angaben: `ai`, `mcp` und `research` stehen auf `off`. Migration 0009 schaltet alle drei aus. Steht eines auf `on`, erst ausschalten.
 3. `supabase functions deploy --use-api`. Erst danach bewusst einschalten, was laufen soll.
 
 Umgekehrt träfen neue Functions auf alte Tabellen: Ohne Migration 0009 prüft zum Beispiel niemand den Schalter `research`, und Suchen würden nicht gebucht.
 
-Zwei Fallen am echten Projekt:
+Drei Fallen am echten Projekt:
 
 - **Nie `supabase config push`.** [config.toml](supabase/config.toml) beschreibt den lokalen Stapel: Der Befehl würde `site_url` auf `127.0.0.1` setzen und den OAuth-Server samt offener Anmeldung einschalten.
 - `supabase db push` und `functions deploy` brauchen die Datei aus `signing_keys_path`, die es nur lokal gibt. Beide in einer Wegwerf-Kopie des Repos ausführen, in der diese Zeile fehlt.
+- **Nie aus dem Ordner veröffentlichen, in dem die Gegenprobe lief.** Sie baut Schutzstellen vorübergehend aus, nach einem Abbruch kann eine fehlen. Immer eine frische Kopie von `main` nehmen.
 
 Im kostenlosen Tarif kann Supabase ein Projekt nach 7 Tagen mit wenig Aktivität [anhalten](https://supabase.com/docs/guides/deployment/going-into-prod). Dann steht auch der Nachtlauf, und die Löschfristen (7, 30, 90, 180 Tage) halten nicht.
 

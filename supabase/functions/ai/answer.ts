@@ -272,6 +272,8 @@ class Running {
           if (delta.type === "text_delta") this.#written += delta.text;
         });
         if (end === "refusal") throw new ApiError("refused");
+        // Das letzte Wort ist ganz: „112 g“ am Ende ist eine Menge und kein Anfang von „112 gleich“.
+        if (end === "complete") this.#written += "\n";
         content.push(...(await messageOf(events)).content);
         const form = this.job.question.contract.aktionen.research!.answer;
         if (end !== "pause_turn") return researchOf(content, end === "complete", form);

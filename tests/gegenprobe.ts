@@ -497,6 +497,24 @@ const probes: Probe[] = [
     ...editFile("ai/research.ts", "(?<!\\d|\\d[.,])112", "(?<![\\d.,])112", { restart: false }),
   },
   {
+    guard: "Recherche: 112 mit einer Einheit ist kein Notruf",
+    file: "unit/recherche",
+    test: "Recherche: 112 mit einer Einheit",
+    ...editFile("ai/research.ts", "|${AMOUNT})", ")", { restart: false }),
+  },
+  {
+    guard: "Recherche: Einheit nach der 112 nur als ganzes Wort",
+    file: "unit/recherche",
+    test: "Recherche: 112 mit einer Einheit",
+    ...editFile("ai/research.ts", "(?=[^\\p{L}\\p{M}\\p{Cf}\\d])", "", { restart: false }),
+  },
+  {
+    guard: "Recherche: Abgeschnittenes Wort nach der 112 ist keine Einheit",
+    file: "unit/recherche",
+    test: "Recherche: 112 mit einer Einheit",
+    ...editFile("ai/answer.ts", 'if (end === "complete") this.#written', "this.#written", { restart: false }),
+  },
+  {
     guard: "Recherche: Hinweis auf Hilfe geht jedem Fehler vor",
     file: "unit/recherche",
     test: "Recherche: Verweis auf 112",

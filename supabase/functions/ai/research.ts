@@ -14,10 +14,22 @@ export interface Research {
 
 export const NOTHING_FOUND: Research = { paragraphs: [], sources: [], is_cut: false };
 
-/** Der Notruf und die TelefonSeelsorge, so wie research.md sie nennt, auch anders gegliedert. */
-const HELP = /(?<!\d|\d[.,])112(?![\d]|[.,]\d)|telefonseelsorge|0800[\s/-]*111[\s/-]*0[\s/-]*(111|222)/i;
+/** „112 g“ ist eine Menge. Nur als ganzes Wort in derselben Zeile, „112 gleich anrufen“ bleibt der Notruf. */
+const UNITS =
+  "[kmµμ]?g|[md]?l|kcal|kJ|[cmk]?m|bpm|mmHg|Watt|Schritten?|Minuten|Min|Sekunden|Stunden|Gramm|Milligramm|Kalorien";
+const AMOUNT = String.raw`[ \t\u00a0\u2000-\u200a\u202f]*(?:%|(?:${UNITS})(?=[^\p{L}\p{M}\p{Cf}\d]))`;
 
-/** `text` ist alles, was Claude selbst geschrieben hat, auch wenn die Antwort mittendrin endet. */
+/** Der Notruf und die TelefonSeelsorge, so wie research.md sie nennt, auch anders gegliedert. */
+const HELP = new RegExp(
+  String
+    .raw`(?<!\d|\d[.,])112(?!\d|[.,]\d|${AMOUNT})|telefonseelsorge|0800[\s/\-]*111[\s/\-]*0[\s/\-]*(111|222)`,
+  "iu",
+);
+
+/**
+ * `text` ist alles, was Claude selbst geschrieben hat, auch wenn die Antwort mittendrin endet.
+ * Eine Einheit ganz am Ende zählt nicht, dort kann das Wort abgeschnitten sein.
+ */
 export function pointsToHelp(text: string): boolean {
   return HELP.test(text);
 }

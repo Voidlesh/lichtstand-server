@@ -255,6 +255,61 @@ Deno.test("Recherche: Verweis auf 112 oder TelefonSeelsorge ergibt needs_help, w
   assertFalse("needs_help" in await answerOf(...search(), page));
 });
 
+Deno.test("Recherche: 112 mit einer Einheit ist eine Menge, im Zweifel bleibt der Notruf", async () => {
+  const amounts = [
+    ...[
+      "g",
+      "kg",
+      "mg",
+      "µg",
+      "μg",
+      "ml",
+      "l",
+      "dl",
+      "kcal",
+      "kJ",
+      "cm",
+      "mm",
+      "m",
+      "km",
+      "%",
+      "bpm",
+      "mmHg",
+    ],
+    ...["Watt", "Schritte", "Schritten", "Minuten", "Min.", "Sekunden", "Stunden", "Gramm", "Milligramm"],
+    ...["Kalorien", "g/Tag", "mg/dl", "km/h", "m²"],
+  ];
+  for (const amount of amounts) {
+    for (const space of [" ", "", "\u00a0", "\u202f", "\u2009"]) {
+      for (const words of [`Das sind 112${space}${amount} am Tag.`, `Zusammen (112${space}${amount})`]) {
+        assertFalse("needs_help" in await answerOf(text(words)), JSON.stringify(words));
+      }
+    }
+    assertFalse("needs_help" in await answerOf(text(`Es sind 112 ${amount}`)), `${amount} am Ende`);
+  }
+  const calls = [
+    ...["Puls 112", "Puls 112.", "Ruf 112 an", "112 – sofort", "112 - sofort", "112 Mal gewählt", "112, l"],
+    ...["112 in Europa", "112 max", "112 mit dem Handy", "112 gleich anrufen", "112 los", "112 Mach schnell"],
+    ...["112 lautet die Nummer", "112 kostenlos", "112 minütlich", "112 Grad", "112 möglichst bald"],
+    ...["Wähle 112\nMinuten zählen", "Wähle 112. Minuten zählen", "112 g Eiweiß. Bei Atemnot 112 rufen."],
+    ...["112 m\u00adit dem Handy"],
+  ];
+  for (const words of calls) {
+    assertEquals((await answerOf(text(words))).needs_help, true, JSON.stringify(words));
+  }
+  // Abgeschnitten kann „112 g“ der Anfang von „112 gleich anrufen“ sein.
+  const cut: Reply[] = [
+    { content: [text("Ruf 112 g")], stop: "max_tokens", ...used(0) },
+    { content: [text("Ruf 112 g")], stop: "refusal", ...used(0) },
+    // Vor dem Abriss kommt die Hälfte an, also bis „112 g“.
+    { content: [text("Ruf 112 gleich an")], then: "end" },
+  ];
+  for (const reply of cut) {
+    const { last } = await research([reply]);
+    assertEquals(last.answer?.needs_help, true, JSON.stringify(reply));
+  }
+});
+
 Deno.test("Recherche: Jedes Beispiel des Vertrags hat eine Form, die der Server auch schickt", () => {
   const folder = new URL(`../../vertrag/${NUMBER}/beispiele/`, import.meta.url);
   const names = [...Deno.readDirSync(folder)].map(({ name }) => name).filter((name) =>
