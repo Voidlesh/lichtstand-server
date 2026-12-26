@@ -14,15 +14,19 @@ export interface Research {
 
 export const NOTHING_FOUND: Research = { paragraphs: [], sources: [], is_cut: false };
 
-/** „112 g“ ist eine Menge. Nur als ganzes Wort in derselben Zeile, „112 gleich anrufen“ bleibt der Notruf. */
-const UNITS =
-  "[kmµμ]?g|[md]?l|kcal|kJ|[cmk]?m|bpm|mmHg|Watt|Schritten?|Minuten|Min|Sekunden|Stunden|Gramm|Milligramm|Kalorien";
-const AMOUNT = String.raw`[ \t\u00a0\u2000-\u200a\u202f]*(?:%|(?:${UNITS})(?=[^\p{L}\p{M}\p{Cf}\d]))`;
+/**
+ * „112 g“ ist eine Menge. Nur als ganzes Wort in derselben Zeile, „112 gleich anrufen“ bleibt der Notruf.
+ * Prozent und Zeiten fehlen mit Absicht: „112 Stunden am Tag erreichbar“.
+ */
+const UNITS = "[kmµμ]?g|[md]?l|kcal|kJ|[cmk]?m|bpm|mmHg|Watt|Schritten?|Gramm|Milligramm|Kalorien";
+const AMOUNT = String.raw`[ \t\u00a0\u2000-\u200a\u202f]*(?:${UNITS})(?=[^\p{L}\p{M}\p{Cf}\d])`;
+/** Steht so ein Wort kurz davor, ist die 112 nie eine Menge. */
+const CALL = String.raw`(?:ruf|wähl|nummer|telefon|tel\.|notfall|notarzt)[^\n]{0,40}`;
 
 /** Der Notruf und die TelefonSeelsorge, so wie research.md sie nennt, auch anders gegliedert. */
 const HELP = new RegExp(
-  String
-    .raw`(?<!\d|\d[.,])112(?!\d|[.,]\d|${AMOUNT})|telefonseelsorge|0800[\s/\-]*111[\s/\-]*0[\s/\-]*(111|222)`,
+  String.raw`(?<!\d|\d[.,])112(?!\d|[.,]\d)(?:(?<=${CALL}112)|(?!${AMOUNT}))|telefonseelsorge|` +
+    String.raw`0800[\s/\-]*111[\s/\-]*0[\s/\-]*(111|222)`,
   "iu",
 );
 

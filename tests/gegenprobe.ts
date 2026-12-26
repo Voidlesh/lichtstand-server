@@ -500,7 +500,13 @@ const probes: Probe[] = [
     guard: "Recherche: 112 mit einer Einheit ist kein Notruf",
     file: "unit/recherche",
     test: "Recherche: 112 mit einer Einheit",
-    ...editFile("ai/research.ts", "|${AMOUNT})", ")", { restart: false }),
+    ...editFile("ai/research.ts", "(?!${AMOUNT})", "", { restart: false }),
+  },
+  {
+    guard: "Recherche: Nach einem Rufwort ist die 112 nie eine Menge",
+    file: "unit/recherche",
+    test: "Recherche: 112 mit einer Einheit",
+    ...editFile("ai/research.ts", "(?<=${CALL}112)|", "", { restart: false }),
   },
   {
     guard: "Recherche: Einheit nach der 112 nur als ganzes Wort",
