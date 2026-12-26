@@ -43,6 +43,16 @@ export const meal = (content: Json[] = say("Schätze diese Mahlzeit: GEHEIM-brot
   messages: [{ role: "user", content }],
 });
 
+const { messages: [briefing] } = JSON.parse(
+  Deno.readTextFileSync(new URL(`../../vertrag/${CONTRACT}/beispiele/anfrage-karten.json`, import.meta.url)),
+);
+
+export const cards = (content: Json[] = briefing.content): Json => ({
+  kind: "cards",
+  contract: CONTRACT,
+  messages: [{ role: "user", content }],
+});
+
 export const send = (token: string, body: unknown, init: RequestInit = {}): Promise<Response> =>
   callFunction("ai", token, { method: "POST", body: JSON.stringify(body), ...init });
 

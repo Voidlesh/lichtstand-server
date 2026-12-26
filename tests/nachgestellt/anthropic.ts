@@ -143,7 +143,9 @@ async function objection(body: Json, counting: boolean): Promise<string | null> 
   }
   const unknown = Object.keys(body).find((key) => !ALLOWED.includes(key));
   if (unknown) return `${unknown}: Extra inputs are not permitted`;
-  if (!["claude-sonnet-5-6", "claude-opus-5-6"].includes(body.model)) return "model: unknown";
+  if (!["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"].includes(body.model)) {
+    return "model: unknown";
+  }
   if (counting === "max_tokens" in body) return "max_tokens";
   if (counting && "metadata" in body) return "metadata: Extra inputs are not permitted";
   if (["any", "tool"].includes(body.tool_choice?.type)) {

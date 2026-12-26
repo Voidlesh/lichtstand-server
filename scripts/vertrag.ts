@@ -1,12 +1,12 @@
 // Holt den Vertrag mit der App aus deren Repo oder vergleicht die Kopie damit.
-//   deno task vertrag <Commit>     holt Vertrag/ nach vertrag/<Nummer>/, behält die letzten vier Nummern
+//   deno task vertrag <Commit>     holt Vertrag/ nach vertrag/<Nummer>/, behält die letzten fünf Nummern
 //   deno task vertrag --pruefen    vergleicht jede Kopie mit ihrem Commit und mit main der App
 import { fail, print } from "./_werkzeug.ts";
 
 const REPO = "https://github.com/voidorga/lichtstand-app.git";
 const ROOT = new URL("../vertrag/", import.meta.url);
 /** Auf main der App liegt noch eine ältere Nummer, die neueren kommen dort nach und nach an. */
-const KEEP = 4;
+const KEEP = 5;
 
 type Files = Map<string, string>;
 
@@ -72,22 +72,26 @@ function readState(): Map<number, string> {
   );
 }
 
-/** Je Zweck eine Datei, damit eine Function nur lädt, was sie braucht. */
-const MODULES: Record<string, { name: string; parts: string[] }> = {
-  "fassungen.ts": { name: "CONTRACTS", parts: ["aktionen", "mahlzeit"] },
+/** Je Zweck eine Datei, damit eine Function nur lädt, was sie braucht. `later` haben nicht alle Fassungen. */
+const MODULES: Record<string, { name: string; parts: string[]; later?: string[] }> = {
+  "fassungen.ts": { name: "CONTRACTS", parts: ["aktionen", "mahlzeit"], later: ["karten"] },
   "bereiche.ts": { name: "AREAS", parts: ["bereiche"] },
   "uebungen.ts": { name: "EXERCISES", parts: ["uebungen"] },
 };
 
 function modules(numbers: number[]): Map<string, string> {
   return new Map(
-    Object.entries(MODULES).map(([file, { name, parts }]) => {
+    Object.entries(MODULES).map(([file, { name, parts: always, later = [] }]) => {
+      const partsOf = (n: number) => {
+        const present = new Set([...Deno.readDirSync(new URL(`${n}/`, ROOT))].map(({ name }) => name));
+        return [...always, ...later.filter((part) => present.has(`${part}.json`))];
+      };
       const imports = numbers.flatMap((n) =>
-        parts.map((part) => `import ${part}${n} from "./${n}/${part}.json" with { type: "json" };`)
+        partsOf(n).map((part) => `import ${part}${n} from "./${n}/${part}.json" with { type: "json" };`)
       );
       const entries = numbers.map((n) => {
-        const all = parts.map((part) => `${part}: ${part}${n}`).join(", ");
-        return `  ${n}: ${parts.length > 1 ? `{ ${all} }` : `${parts[0]}${n}`},`;
+        const all = partsOf(n).map((part) => `${part}: ${part}${n}`).join(", ");
+        return `  ${n}: ${always.length > 1 ? `{ ${all} }` : `${always[0]}${n}`},`;
       });
       const lines = ["// Erzeugt von scripts/vertrag.ts, nicht von Hand ändern.", ...imports, ""];
       return [file, [...lines, `export const ${name} = {`, ...entries, "};", ""].join("\n")];

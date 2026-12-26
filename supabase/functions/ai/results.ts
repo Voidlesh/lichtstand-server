@@ -63,3 +63,12 @@ export function isAllowedContext(text: string, contracts: Contract[]): boolean {
   }
   return true;
 }
+
+/**
+ * Kurzfassung für die Karten, neu geschrieben aus dem geprüften Wert: Steht ein Feld doppelt im Text, zählt beim
+ * Prüfen nur das letzte, die KI läse beide. Null, wenn sie nicht genau die Form aus dem Vertrag hat.
+ */
+export function briefOf(text: string, { karten }: Contract): string | null {
+  const value = parsed(text);
+  return karten && fits(value, karten.brief) ? JSON.stringify(value) : null;
+}

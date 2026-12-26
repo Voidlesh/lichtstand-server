@@ -365,6 +365,61 @@ const probes: Probe[] = [
     ...editFile("_shared/schema.ts", " && !hidden.has(value)", "", { restart: false }),
   },
   {
+    guard: "Karten: Nur die Form der Kurzfassung geht durch",
+    file: "unit/ki",
+    test: "Karten: Kurzfassung",
+    ...editFile("ai/results.ts", "karten && fits(value, karten.brief)", "karten", { restart: false }),
+  },
+  {
+    guard: "Karten: Gesendet wird die geprüfte Kurzfassung, nicht der Text der App",
+    file: "unit/ki",
+    test: "Karten: Doppelte Felder",
+    ...editFile("ai/results.ts", "? JSON.stringify(value) : null", "? text : null", { restart: false }),
+  },
+  {
+    guard: "Karten: genau ein Text",
+    file: "unit/ki",
+    test: "Karten: genau eine",
+    ...editFile("ai/question.ts", "others.length > 0 || ", "", { restart: false }),
+  },
+  {
+    guard: "Karten: genau eine Nachricht",
+    file: "unit/ki",
+    test: "Karten: genau eine",
+    ...editFile("ai/question.ts", "more.length > 0 || ", "", { restart: false }),
+  },
+  {
+    guard: "Karten: keine weiteren Felder in der Anfrage",
+    file: "unit/ki",
+    test: "Karten: genau eine",
+    ...editFile("ai/question.ts", 'isCards ? [] : ["revision"', '["revision"', { restart: false }),
+  },
+  {
+    guard: "Regeln der Karten: nichts ausrechnen",
+    file: "unit/ki",
+    test: "Regeln der Karten",
+    ...editFile("ai/prompts/cards.md", "Rechne sonst nichts aus, auch keine Unterschiede", "Rechne sparsam", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Regeln zum Check-in: nichts ändern",
+    file: "unit/ki",
+    test: "Regeln zum Check-in",
+    ...editFile(
+      "ai/prompts/chat.md",
+      "In dieser einen Antwort nutzt du kein Werkzeug, das etwas",
+      "Du nutzt jedes Werkzeug, das etwas",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Karten: Antwort in einem Stück",
+    file: "ki",
+    test: "Karten passen nicht",
+    ...editFile("ai/answer.ts", 'kind === "chat"\n', 'kind !== "meal"\n'),
+  },
+  {
     guard: "Unbekannte Auswahl wird abgelehnt",
     file: "unit/ki",
     test: "Misslungene Aktion",
