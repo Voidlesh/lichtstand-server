@@ -26,7 +26,10 @@ export const SONNET = "claude-sonnet-5-6";
 export const OPUS = "claude-opus-5-6";
 export const HAIKU = "claude-haiku-5-5";
 
-/** Offene Verbindungen des Pools sind gewollt. Jeder Test beginnt mit leeren Büchern. */
+/** Der längste Test braucht unter 20 s. */
+const TEST_LIMIT_MS = 90_000;
+
+/** Offene Verbindungen des Pools sind gewollt. Jeder Test beginnt mit leeren Büchern und endet spätestens nach 90 s. */
 export function test(name: string, fn: () => Promise<void>): void {
   Deno.test({
     name,
@@ -34,7 +37,9 @@ export function test(name: string, fn: () => Promise<void>): void {
     sanitizeResources: false,
     fn: async () => {
       await reset();
-      await fn();
+      const late = Promise.withResolvers<never>();
+      const timer = setTimeout(() => late.reject(new Error("Zeitgrenze für einen Test")), TEST_LIMIT_MS);
+      await Promise.race([fn(), late.promise]).finally(() => clearTimeout(timer));
     },
   });
 }

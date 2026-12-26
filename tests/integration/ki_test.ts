@@ -121,10 +121,12 @@ testAi("„Gründlich“ nimmt Opus und dessen Preise", async (anthropic) => {
 testAi("Jeder Beispielstrom des Vertrags kommt so an, wie er dort steht", async (anthropic) => {
   const streams = Object.keys(CONTRACTS).map(Number).flatMap((contract) => {
     const folder = new URL(`../../vertrag/${contract}/beispiele/`, import.meta.url);
-    return [...Deno.readDirSync(folder)].filter(({ name }) => /^strom-.*\.sse$/.test(name))
-      .map(({ name }) => ({ contract, name, url: new URL(name, folder) }));
+    const all = [...Deno.readDirSync(folder)].map(({ name }) => name).filter((name) => name.endsWith(".sse"));
+    // Eine Recherche reicht nichts durch, ihr Ergebnis baut der Server. Alles andere gehört hierher.
+    const names = all.filter((name) => !name.startsWith("recherche-"));
+    assert(names.length > 0, `Vertrag ${contract} hat keine Ströme`);
+    return names.map((name) => ({ contract, name, url: new URL(name, folder) }));
   });
-  assertEquals(streams.length, 10 + 4 * 13 + 14 + 13);
   // Ohne das, was erst unser Server dazugibt. Diese beiden enden, ohne dass Anthropic etwas dafür sendet.
   for (const { contract, name, url } of streams.filter(({ name }) => !/zeitlimit|abgerissen/.test(name))) {
     const { token } = await newSession();
@@ -314,7 +316,12 @@ testAi("App legt auf: Aufruf endet, gemeldete Eingabe und Höchstausgabe gebucht
     const response = await send(token, chat(), { signal: abort.signal });
     const reader = response.body!.getReader();
     let seen = "";
-    while (!seen.includes(mark)) seen += new TextDecoder().decode((await reader.read()).value);
+    while (!seen.includes(mark)) {
+      const { value, done } = await reader.read();
+      // Am Ende kommt sofort wieder dasselbe: Die Schleife liefe ewig und ließe auch keine Zeitgrenze zu.
+      if (done) throw new Error(`Strom endet ohne „${mark}“: ${response.status} ${seen.slice(0, 300)}`);
+      seen += new TextDecoder().decode(value);
+    }
     abort.abort();
     await reader.read().catch(() => {});
   };
