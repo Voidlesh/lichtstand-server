@@ -13,6 +13,8 @@ import { describe } from "./describe.ts";
 import { checkRights } from "./rights.ts";
 
 const MAX_BYTES = 10_000;
+/** Seit Konten ohne Code entstehen, braucht auch das eine Grenze. Getrennte zählen nicht. */
+const MAX_CONNECTIONS = 20;
 
 /** Ablehnen und Zustand gehen auch gesperrt und mit ausgeschaltetem Zugang, alles andere nicht. */
 function requireOn({ account }: AppCaller): void {
@@ -23,6 +25,10 @@ function requireOn({ account }: AppCaller): void {
 export async function start(_req: Request, caller: AppCaller): Promise<Response> {
   requireOn(caller);
   const { admin, userId } = caller;
+  const { count, error } = await admin.from("connections").select("id", { count: "exact", head: true })
+    .eq("user_id", userId).is("revoked_at", null);
+  if (error) throw new ApiError("internal");
+  if ((count ?? 0) >= MAX_CONNECTIONS) throw new ApiError("too_many_connections");
   const code = newCode(8);
   const expires_at = unwrap(
     await admin.rpc("start_pairing", { p_user: userId, p_code_hash: await hashCode(code) }),

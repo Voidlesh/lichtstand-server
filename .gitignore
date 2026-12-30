@@ -7,3 +7,5 @@ supabase/signing_keys.json
 node_modules/
 supabase/functions/buchung/
 .geheim.lokal
+.apple.lokal/
+*.p8

@@ -1,4 +1,4 @@
-// Ohne gültigen Einladungscode gibt es kein Konto.
+// Ohne gültigen Einladungscode gibt es kein anonymes Konto. Mit Apple geht es ohne: apple_test.ts.
 import { assert, assertEquals } from "@std/assert";
 import { decodeJwt } from "jose";
 import {

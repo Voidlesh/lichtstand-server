@@ -1,16 +1,17 @@
 # Lichtstand-Server
 
-Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die eigene KI (MCP). Er läuft auf Supabase (Postgres, Anmeldung, Edge Functions). Das echte Projekt gibt es seit dem 25.12.2026, Adresse und Einstellungen stehen im Dashboard. `ai` und `mcp` sind dort noch aus.
+Server für die App Lichtstand: Konto, Kontingent, Assistent und Zugang für die eigene KI (MCP). Er läuft auf Supabase (Postgres, Anmeldung, Edge Functions). Das echte Projekt gibt es seit dem 25.12.2026, Adresse und Einstellungen stehen im Dashboard. Was dort eingeschaltet ist, zeigt `scripts/schalter.ts`.
 
 ## Was er heute tut
 
-- **Konto:** Ein anonymes Konto je iPhone, nur mit Einladungscode. Der Hook prüft den Code, ein Trigger zieht ihn ab und ist die zweite Sperre, falls der Hook am echten Projekt nicht eingeschaltet ist.
-- **`GET /functions/v1/account`:** Umfang, Verbrauch der Woche, nächster Neustart, übrige Fotos, Freigabe-Nummer je Bereich.
-- **`DELETE /functions/v1/account`:** Löscht das Konto. In unseren Tabellen bleiben nur die Kostenzeilen, ohne Bezug zur Person, höchstens 90 Tage. Supabase Auth notiert die Löschung mit der vollen Kennung des Kontos, in `auth.audit_log_entries` (der Nachtlauf löscht das nach 7 Tagen, Handprüfung 5 schaltet es ab) und im eigenen Protokoll, so lange Supabase es aufbewahrt. Auch bei gewöhnlichen Aufrufen steht die volle Kennung in den Protokollen von Supabase: im Pfad der Aufrufe an Datenbank und Auth (`edge_logs`) und bei jeder Anmeldung (`auth_logs`), dort und in `function_edge_logs` auch die IP-Adresse. Unsere eigenen Zeilen kürzen sie auf 8 Zeichen, Inhalte stehen in keinem Protokoll.
+- **Konto:** Mit Apple ohne Code, dafür ohne KI (Stufe `ohne_ki`), oder anonym mit Einladungscode wie in älteren Fassungen der App. Der Hook prüft, ein Trigger ist die zweite Sperre, falls der Hook am echten Projekt nicht eingeschaltet ist. Mehr unter [Mit Apple anmelden](#mit-apple-anmelden).
+- **`GET /functions/v1/account`:** Umfang, Verbrauch der Woche, nächster Neustart, übrige Fotos, Freigabe-Nummer je Bereich, ob ein Code fehlt (`needs_invite`) und ob Apple verknüpft ist (`apple`).
+- **`POST /functions/v1/account/invite`:** Löst einen Code ein (`{"code"}`) und antwortet wie `GET`. Je Konto zählt ein Code einmal, eine bessere Stufe bleibt, nach 10 falschen Codes am Tag (Berlin) ist bis Mitternacht Schluss.
+- **`DELETE /functions/v1/account`:** Löscht das Konto, bei Apple-Konten samt Widerruf der Anmeldung. In unseren Tabellen bleiben nur die Kostenzeilen, ohne Bezug zur Person, höchstens 90 Tage. Supabase Auth notiert die Löschung mit der vollen Kennung des Kontos, in `auth.audit_log_entries` (der Nachtlauf löscht das nach 7 Tagen, Handprüfung 5 schaltet es ab) und im eigenen Protokoll, so lange Supabase es aufbewahrt. Auch bei gewöhnlichen Aufrufen steht die volle Kennung in den Protokollen von Supabase: im Pfad der Aufrufe an Datenbank und Auth (`edge_logs`) und bei jeder Anmeldung (`auth_logs`), dort und in `function_edge_logs` auch die IP-Adresse. Unsere eigenen Zeilen kürzen sie auf 8 Zeichen, Inhalte stehen in keinem Protokoll.
 - **Kontingent:** Vor jeder Anfrage an die KI wird ein Höchstbetrag gebucht, danach die Differenz. Grenzen: je Konto und Woche, alle zusammen je Tag und Monat. Gerechnet wird nur in SQL. Meldet sich eine Anfrage 3 Minuten nicht, schließt sie die nächste Anfrage desselben Kontos: Ihre Reservierung gilt dann als Kosten (`expired`), ein später Abschluss bucht nur noch nach oben.
-- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen, Anfragen älter als 90 Tage, Einträge im Auth-Protokoll älter als 7 Tage, seit 30 Tagen nicht erneuerte Bereiche, alte Codes, vor 30 Tagen getrennte Verbindungen und Änderungen nach 30 Tagen löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
+- **Nachtlauf** (3:15 UTC): Konten ohne Kontakt seit 180 Tagen (Kontakt ist `GET /account` oder ein übertragener Bereich), Anfragen älter als 90 Tage, Einträge im Auth-Protokoll älter als 7 Tage, seit 30 Tagen nicht erneuerte Bereiche, alte Codes, vor 30 Tagen getrennte Verbindungen und Änderungen nach 30 Tagen löschen. Scheitert ein Schritt, laufen die anderen trotzdem.
 - **`POST /functions/v1/ai`:** Gespräch (`chat`), Essensschätzung (`meal`), Karten (`cards`) und Recherche im Netz (`research`) mit Claude, Antwort als Strom. Der Server prüft die Anfrage, reserviert, ruft auf, reicht die Ereignisse unverändert durch und bucht danach. Am Verlauf ändert er nichts, sonst werden die Denkblöcke ungültig. Beispiele für Anfragen und Ströme: [vertrag/1/beispiele](vertrag/1/beispiele).
-- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account`. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), vergisst der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen. Verschwindet ein Konto, egal ob über die App, den Nachtlauf oder `konto-loeschen.ts`, merkt ein Trigger die Kennung in `deleted_profiles` vor. Jeder Aufruf von `account` löscht nebenher bis zu fünf davon bei Anthropic. Was scheitert, steht als `profile_not_deleted` im Protokoll und kommt nach einer Stunde wieder dran.
+- **Profil bei Anthropic:** je Konto eines, ohne persönliche Angaben, angelegt beim ersten `GET /account` mit einer Stufe, die KI enthält. Eine Sperre wegen Missbrauchs trifft so nur dieses Konto. Kennt Anthropic die Kennung nicht mehr (Schlüssel aus einer anderen Organisation), vergisst der Server sie und fragt einmal ohne. Gibt es das Profil noch, bleibt der Fehler stehen, sonst ließe sich eine Sperre umgehen. Dazu geht mit jeder Anfrage eine zufällige, feste Kennung je Konto mit (`metadata.user_id`), falls sich keine Profile anlegen lassen. Verschwindet ein Konto, egal ob über die App, den Nachtlauf oder `konto-loeschen.ts`, merkt ein Trigger die Kennung in `deleted_profiles` vor. Jeder Aufruf von `account` löscht nebenher bis zu fünf davon bei Anthropic. Was scheitert, steht als `profile_not_deleted` im Protokoll und kommt nach einer Stunde wieder dran.
 - **`/functions/v1/sync`:** Das iPhone überträgt Bereiche, die der Nutzer für seine eigene KI freigibt (`PUT /sync/areas/<Bereich>`, immer ganz). Angenommen wird nur die Form aus dem Vertrag. Zyklus, Laborwerte, Blutzucker und Blutdruck haben dort kein Feld und ergeben 400. Gespeichert wird verschlüsselt (AES-256-GCM, je Konto ein eigener Schlüssel aus `DATA_KEY`). Das schützt Datenbank und Sicherungen; der Server selbst kann die Werte lesen, sonst könnte er der KI nicht antworten. `DELETE /sync/areas/<Bereich>` löscht einen Bereich und nimmt ihn allen Verbindungen, `DELETE /sync` löscht alles und trennt alle. Jedes `PUT` trägt die Freigabe-Nummer des Bereichs (`sharing`, aus `GET /account`). Beide `DELETE` erhöhen sie, mit einer alten Nummer kommt 409 `sharing_stopped`. So ist egal, wie lange eine Anfrage unterwegs war.
 - **`/functions/v1/connect`:** verbindet eine KI, ändert ihre Rechte, trennt sie. Ablauf unten.
 - **`/functions/v1/mcp`:** der Zugang für die verbundene KI. Sie sieht nur Werkzeuge ihrer Bereiche, ändernde nur mit Schreibrecht für den Bereich. Höchstens 60 Aufrufe je Minute und 1000 am Tag. Die Hinweise an die KI (`guide`) schreibt der Server, Text der App an dieser Stelle verwirft er (Schema 1) oder lehnt ihn ab (Schema 2). Ließ das iPhone Älteres weg, weil es zu viel wurde (`is_shortened`), steht das in `note`. Fehlen deshalb die Kraftwerte, gibt es eine Meldung statt einer leeren Liste. `partial_day` nennt den Tag, der beim Übertragen noch lief, wenn er in der Antwort steht.
@@ -35,6 +36,48 @@ Fotos je Tag zählen nach der letzten Antwort im Verlauf. Wer die App umbaut, ka
 Fehler sehen überall so aus: `{"type":"error","code":"quota_used","resets_at":"…"}`. Alle Codes stehen in [http.ts](supabase/functions/_shared/http.ts). Ein abgelaufenes Token ergibt 401 wie ein falsches: Die App erneuert dann zuerst ihr Token und verwirft ihr Konto nie allein wegen 401.
 
 Jeder Strom, der nicht abreißt, endet mit `event: lichtstand`: `done` mit Fassung und Kontingent oder derselbe Fehler wie oben.
+
+## Mit Apple anmelden
+
+Die genauen Aufrufe für die App stehen in der Absprache mit ihr, hier das Warum.
+
+- **Anmelden:** Die App tauscht das Token von Apple direkt bei Supabase Auth (`/auth/v1/token?grant_type=id_token`). Ohne Code geht das nur, wenn Supabase Auth selbst Apple als Anbieter einträgt (`raw_app_meta_data`). Was ein Client mitschickt (`user_metadata`), ist nie ein Beleg.
+- **Alte Konten:** Derselbe Aufruf mit `link_identity: true` und dem App-Token verknüpft Apple mit einem anonymen Konto. Es bleibt dasselbe Konto mit Stufe, Freigaben und Verbindungen. Gehört das Apple-Konto schon zu einem anderen, kommt 422 `identity_already_exists` und nichts ändert sich. Je Konto geht ein Apple-Konto.
+- **Von Apple bleibt nur die Kennung (`sub`).** Trigger auf `auth.users` und `auth.identities` streichen E-Mail, Telefon und Metadaten, bevor sie gespeichert sind. Schickt Apple doch eine E-Mail mit, steht sie höchstens in der Antwort und im ersten Token dieser Anmeldung, also beim Nutzer selbst. Das ist auch ein Schutz: Supabase Auth hängt eine neue Anmeldung sonst von selbst an ein vorhandenes Konto mit derselben Adresse. Wer sie vorher besetzt, bekäme das fremde Konto.
+- **Löschen:** Der Server speichert kein Token von Apple. Die App schickt einen frischen Autorisierungscode, der Server tauscht ihn und widerruft das Ergebnis sofort. Gelöscht wird zuerst und immer. Danach heißt es `{"apple_revoked": true}` nur, wenn Apple es bestätigt hat. Fehlt der Schlüssel, der Code oder eine Antwort innerhalb von 10 s, steht dort `false` und im Protokoll `apple_not_revoked`. Der Nachtlauf und `konto-loeschen.ts` haben keinen Code und widerrufen nichts: Die Person kann es in den Einstellungen ihres iPhones selbst.
+- **Nach 180 Tagen ohne Kontakt** ist das Konto weg. Wer sich danach mit Apple anmeldet, bekommt ein neues ohne KI. Freigaben und Verbindungen sind fort, ein Code zählt neu.
+
+Seit Konten ohne Code entstehen, begrenzen das:
+
+| Was | Grenze |
+|---|---|
+| Neue Konten ohne Code | 100 am Tag, alle zusammen (Schalter `daily_new_accounts`, `0` schließt). Danach 429 `signups_full`, vorhandene melden sich weiter an. Dazu die Grenze von Supabase Auth: 150 Anmeldungen je IP in 5 Minuten |
+| KI | keine: 403 `invite_required`, bevor etwas gebucht ist |
+| Speicher je Konto | 9 Bereiche zu höchstens 256 KB, nach 30 Tagen ohne Erneuern gelöscht |
+| Verbindungen je Konto | 20 gleichzeitig, dazu die Grenzen für Aufrufe und Änderungen |
+| Codes raten | 10 falsche am Tag je Konto |
+
+Nicht begrenzt ist, wie oft ein Konto `PUT /sync` oder `GET /account` aufruft. 100 volle neue Konten am Tag wären rund 230 MB, die Datenbank im kostenlosen Tarif fasst 500 MB: Bei auffälligem Wachstum `daily_new_accounts` senken.
+
+### Einrichten
+
+Nur der Besitzer, weil es seine Anmeldung bei Apple braucht:
+
+1. [Apple Developer](https://developer.apple.com/account/resources), Identifiers: Bei der Kennung der App „Sign in with Apple“ einschalten.
+2. Keys: neuen Schlüssel mit „Sign in with Apple“ für diese App anlegen. Die `.p8`-Datei gibt es nur einmal. Key ID und Team ID notieren. Datei nie einchecken.
+
+Das kann auch ein Agent mit Zugang zum Supabase-Projekt, in dieser Reihenfolge:
+
+3. `supabase db push --dry-run` zeigt nur `0010_apple_konten.sql`, dann `supabase db push`.
+4. `supabase functions deploy --use-api`.
+5. `supabase secrets set APPLE_CLIENT_ID=<Bundle ID> APPLE_TEAM_ID=<Team ID> APPLE_KEY_ID=<Key ID> APPLE_PRIVATE_KEY="$(cat AuthKey_….p8)"`. Fehlt der Schlüssel noch, geht alles andere trotzdem, nur der Widerruf nicht.
+6. `scripts/live.ts` muss „alles grün“ melden.
+7. Erst jetzt im Dashboard unter Authentication, Sign In / Providers, Apple einschalten: als Client ID nur die Bundle ID, das Secret bleibt leer (es ist für den Weg über den Browser). „Allow manual linking“ bleibt aus.
+8. Handprüfungen 24 bis 26, danach die App veröffentlichen.
+
+Ist Apple vor Schritt 3 an, entsteht trotzdem kein Konto: Der alte Hook verlangt einen Code.
+
+**Rückweg:** `scripts/schalter.ts daily_new_accounts 0` stoppt neue Konten, vorhandene bleiben benutzbar. Apple als Anbieter ausschalten sperrt auch deren Anmeldung, laufende Sitzungen gelten weiter. Die Functions lassen sich auf den Stand davor zurücksetzen, die Migration bleibt: Alte Functions und alte Apps laufen damit.
 
 ## Eigene KI verbinden
 
@@ -154,7 +197,7 @@ Kein Test ruft die echte KI auf. Anthropic spielt [tests/nachgestellt/anthropic.
 
 ## Betreiben
 
-Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`) und `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas` und `delete from changes`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests.
+Secrets der Functions: `ANTHROPIC_API_KEY`, `DATA_KEY` (`openssl rand -base64 32`), `PAGE_ORIGIN` (Ursprung der Seite, ohne Schrägstrich am Ende) und die vier für Apple ([Einrichten](#einrichten)). Wer `DATA_KEY` wechselt, macht alle übertragenen Bereiche unlesbar: danach `delete from areas` und `delete from changes`, die iPhones übertragen neu. `ANTHROPIC_BASE_URL`, `APPLE_BASE_URL`, `AI_TIME_LIMIT_MS` und `AUTH_ISSUER` gibt es nur in den Tests.
 
 Veröffentlicht wird mit `supabase functions deploy --use-api` (CLI 3.8.0, ohne Docker). Am 25.12.2026 gingen so alle fünf Functions, samt der Regeln in `ai/prompts/*.md`. Die [Anleitung](https://supabase.com/docs/guides/functions/limits) sagt dagegen, dass solche Dateien damit nicht mitkommen. Deshalb danach jedes Mal `POST /functions/v1/ai` ohne Token aufrufen: 401 `unauthorized` ist richtig. Kommt 5xx, `ai` mit `--use-docker` neu veröffentlichen. Zur Größe: `ai` und `account` messen je rund 35 MB, die CLI lädt sie mit Brotli komprimiert hoch (rund 3 MB) und nennt diese Größe „script size“ ([deploy.ts](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/src/shared/functions/deploy.ts)). Die Grenze ist 20 MB, ohne `--use-docker` 5 MB.
 
@@ -178,6 +221,7 @@ Mit `SUPABASE_URL` und `SUPABASE_SECRET_KEY` in der Umgebung:
 
 ```bash
 deno run -EN scripts/einladung.ts alle            # Code für eine Person, 14 Tage gültig
+deno run -EN scripts/schalter.ts daily_new_accounts 0   # keine neuen Konten ohne Code (Apple), sonst 100 am Tag
 deno run -EN scripts/schalter.ts ai off           # KI aus, wirkt bei der nächsten Anfrage
 deno run -EN scripts/schalter.ts research on      # Recherche im Netz an, nach Migration 0009 aus wie ai und mcp
 deno run -EN scripts/schalter.ts mcp off          # eigene KIs aus: Meldung „macht gerade Pause“, Trennen geht weiter
@@ -188,14 +232,14 @@ deno run -EN -R=vertrag scripts/live.ts <Projekt>.supabase.co   # nach jedem Ver
 
 Die Seite zum Verbinden ist statisch und braucht kein Framework. `deno run -RW scripts/seite.ts https://<Projekt>.supabase.co <Ordner>` setzt die Adresse des Servers ein, der Ordner wird bei Vercel veröffentlicht. `site_url` in Supabase Auth ist der Ursprung der Seite, der Pfad `/verbinden` steht in [config.toml](supabase/config.toml).
 
-`live.ts` prüft das laufende Projekt mit einem Wegwerf-Konto und erfundenen Werten: Anmeldung ohne, mit falschem und mit verbrauchtem Code, `account`, einen Bereich übertragen und löschen, `ai`, die Zeile `research` in `switches`, gesperrte Tabellen und Funktionen, Konto löschen ohne Reste. Danach räumt es auf, auch nach Strg+C und wenn die SSH-Verbindung abreißt. Claude erreicht es nie: Eine gültige Frage stellt es nur, wenn der Schalter `ai` auf `off` steht, sonst nur eine leere, die der Server vor der Reservierung ablehnt. Es verbraucht 4 der 30 Anmeldungen je Stunde und IP. Ein Profil bei Anthropic, das dabei entsteht, löscht der nächste Aufruf von `account`.
+`live.ts` prüft das laufende Projekt mit einem Wegwerf-Konto und erfundenen Werten: welche Anbieter an sind, Anmeldung ohne, mit falschem und mit verbrauchtem Code, `account`, einen Bereich übertragen und löschen, `ai`, die Zeile `research` in `switches`, gesperrte Tabellen und Funktionen, Konto löschen ohne Reste. Danach räumt es auf, auch nach Strg+C und wenn die SSH-Verbindung abreißt. Claude erreicht es nie: Eine gültige Frage stellt es nur, wenn der Schalter `ai` auf `off` steht, sonst nur eine leere, die der Server vor der Reservierung ablehnt. Es verbraucht 4 der 30 Anmeldungen je Stunde und IP. Ein Profil bei Anthropic, das dabei entsteht, löscht der nächste Aufruf von `account`.
 
 ## Am echten Projekt von Hand prüfen
 
 Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und können davon abweichen:
 
 1. Hook „Before User Created“ zeigt auf `intern.check_invite`. Anmeldung ohne Code ergibt 403 `invite_invalid`, nicht 500.
-2. Anonyme Anmeldung an, E-Mail, Telefon und alle Anbieter aus, Grenze 30 je Stunde und IP.
+2. Anonyme Anmeldung an, E-Mail, Telefon und alle Anbieter außer Apple aus (prüft `live.ts`), Grenze 30 je Stunde und IP. Bei Apple steht nur die Bundle ID, kein Secret. „Allow manual linking“ ist aus.
 3. Freigegebene Schemas: nur `public`. [rechte.sql](scripts/rechte.sql) im SQL-Editor ergibt keine Zeile.
 4. Asymmetrischer Signaturschlüssel ist aktiv, die alten Schlüssel `anon` und `service_role` sind abgeschaltet, **und** der alte HS256-Schlüssel ist widerrufen: Bis dahin gelten damit unterschriebene Token weiter ([Anleitung](https://supabase.com/docs/guides/auth/signing-keys)). Beleg: `GET /auth/v1/settings` mit dem alten `anon`-Schlüssel ergibt 401 „Legacy API keys are disabled“. Einmal den Schlüssel wechseln, zwischen Anlegen und Umschalten 20 Minuten warten (die Functions merken sich die Schlüssel 10 Minuten): `GET /account` geht mit einem neuen Token weiter, ohne 401.
 5. „Write audit logs to the database“ ist aus ([Anleitung](https://supabase.com/docs/guides/auth/audit-logs)). Danach bringt eine Anmeldung keine neue Zeile in `auth.audit_log_entries`.
@@ -218,9 +262,12 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 21. Die Functions laufen in `eu-central-1` (`x-sb-edge-region` in der Antwort), sonst `forceFunctionRegion=eu-central-1` an die Adresse hängen. Vorsicht: Claude verlangt, dass `resource` genau der eingegebenen Adresse entspricht ([Anleitung](https://claude.com/docs/connectors/building/authentication)). Mit dem Zusatz passen `resource` und `aud` nicht mehr, dann muss auch `mcp_url` dazu passen, und der ganze Weg ist neu zu prüfen.
 22. Mit Claude und ChatGPT je eine Änderung mit Schreibrecht: Sie meldet „wartet auf das iPhone“ und behauptet nicht, es sei erledigt. Nach dem Entzug des Rechts verschwinden die Werkzeuge, spätestens in einem neuen Gespräch.
 23. Bevor `research` auf `on` geht: In der Claude Console ist die Websuche erlaubt, sonst antwortet Anthropic mit 400 und die App bekommt `unavailable`. Danach mit Zustimmung des Betreibers drei Recherchen: In `requests` steht `searches` wie in der Console, und `input`, `cache_write` und `cache_read` bleiben zusammen unter 150 000.
+24. Mit Apple anmelden, ohne Code: `GET /account` nennt `needs_invite` und `apple` wahr. Im SQL-Editor ergibt `select email, raw_user_meta_data from auth.users` keine Adresse und nur `{"invite": null}`, `select identity_data from auth.identities` nur `sub`. Danach einen Code einlösen.
+25. Ein anonymes Konto mit Apple verknüpfen: Kennung und Stufe bleiben. Die [Anleitung](https://supabase.com/docs/guides/auth/auth-identity-linking) nennt „Allow manual linking“ als Voraussetzung, im Quelltext von Supabase Auth (2.200 und 2.201) hängt dieser Weg nicht daran. Kommt `manual_linking_disabled`, muss es an. Damit öffnen sich zwei Wege mit dem Token der App: einen weiteren Anbieter über den Browser verknüpfen, was ohne eingeschalteten Anbieter nicht geht, und eine Verknüpfung lösen, wenn eine zweite da ist.
+26. Konto mit Apple löschen: Die Antwort ist `{"apple_revoked": true}`, und auf dem iPhone fehlt die App unter Einstellungen, Name, „Mit Apple anmelden“.
 
-Bekannt und ohne Folgen: Ein App-Token kann über `PUT /auth/v1/user` eigene Metadaten und vielleicht eine E-Mail-Adresse setzen. Ein neues Konto entsteht dabei nicht, und der Server liest diese Felder nie. Dabei muss es bleiben.
+Bekannt und ohne Folgen: Ein App-Token kann `PUT /auth/v1/user` aufrufen. Metadaten, E-Mail und Telefon streicht dabei ein Trigger, ein neues Konto entsteht nicht. Der Server liest diese Felder nie, dabei muss es bleiben.
 
 ## Was noch fehlt
 
-`search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` fehlt noch, bisher geschieht es von Hand.
+`search_exercises` sucht einfacher als die App: ohne Zweitnamen, Tippfehler und eigene Übungen. Veröffentlichen per GitHub Action aus `main` fehlt noch, bisher geschieht es von Hand. Apple meldet auf Wunsch, wenn jemand die Anmeldung in den Einstellungen widerruft oder sein Apple-Konto löscht (Server-to-Server Notifications): Das empfängt der Server nicht, solche Konten gehen nach 180 Tagen.

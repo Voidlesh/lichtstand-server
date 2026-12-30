@@ -142,6 +142,11 @@ type Database = {
         };
         Returns: boolean;
       };
+      apple_ids: { Args: { p_user: string }; Returns: string[] };
+      redeem_invite: {
+        Args: { p_user: string; p_code_hash: string };
+        Returns: { ok: true } | { ok: false; code: string; resets_at?: string };
+      };
       profiles_to_delete: { Args: Record<never, never>; Returns: string[] };
       stop_sharing: { Args: { p_user: string; p_area?: string }; Returns: undefined };
       connection_state: {

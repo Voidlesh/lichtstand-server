@@ -37,10 +37,11 @@ jobs:
         run: deno task browser
       - name: Seite im Browser
         run: deno task seite
-      - name: Gegenprobe (ohne Schutz muss der Test rot werden)
-        run: deno task gegenprobe
+      # Vor der Gegenprobe: Ohne einen Schutz darf dort stehen, was sonst nie hineinkommt.
       - name: Keine Codes, Token, Schlüssel oder Inhalte in den Protokollen
         run: scripts/protokolle.sh
+      - name: Gegenprobe (ohne Schutz muss der Test rot werden)
+        run: deno task gegenprobe
       - name: Protokolle bei Fehler
         if: failure()
         run: for c in $(docker ps -q); do docker inspect -f '{{.Name}}' "$c"; docker logs --tail 40 "$c" 2>&1; done

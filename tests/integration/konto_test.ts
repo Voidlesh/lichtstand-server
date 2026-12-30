@@ -37,6 +37,8 @@ test("GET /account nennt Umfang, Verbrauch und Fotos und merkt sich den Kontakt"
     models: ["standard", "thorough"],
     quota: { used: 0.42, resets_at: expected!.resets_at },
     photos_left: 27,
+    needs_invite: false,
+    apple: false,
     sharing: Object.fromEntries(AREAS.map((area) => [area, 1])),
   });
   const [seen] =

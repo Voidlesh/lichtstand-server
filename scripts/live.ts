@@ -83,6 +83,15 @@ async function signup(code?: string): Promise<{ status: number; isInviteError: b
   };
 }
 
+/** Außer Apple darf kein Anbieter an sein: Nur dafür ist geprüft, dass ohne Code keine KI-Kosten entstehen. */
+async function checkProviders(): Promise<void> {
+  const { body } = await call("/auth/v1/settings", publishable!, null);
+  const { apple, anonymous_users, ...others } = body?.external ?? {};
+  check("Anonyme Anmeldung an", anonymous_users, true);
+  check("Andere Anbieter aus", Object.keys(others).filter((name) => others[name] !== false), []);
+  print(apple === true ? "ok      Anmelden mit Apple an" : "–       Anmelden mit Apple ist noch aus");
+}
+
 async function checkSignup(): Promise<string> {
   const { error } = await admin.from("invites").insert({
     code_hash: inviteHash,
@@ -112,7 +121,7 @@ async function checkAccount(token: string): Promise<Record<string, number>> {
   const { status, body } = await get(token);
   check("account", [status, Object.keys(body ?? {}).sort()], [
     200,
-    ["features", "models", "photos_left", "quota", "sharing"],
+    ["apple", "features", "models", "needs_invite", "photos_left", "quota", "sharing"],
   ]);
   return body?.sharing ?? {};
 }
@@ -208,7 +217,9 @@ async function checkRights(token: string): Promise<void> {
 }
 
 async function checkDeletion(token: string, userId: string): Promise<void> {
-  const remove = () => call("/functions/v1/account", publishable!, token, { method: "DELETE" });
+  const remove = (body?: Json) => call("/functions/v1/account", publishable!, token, send("DELETE", body));
+  // Kommt der Inhalt nicht an, erführe der Server auch nie den Code, mit dem er Apple widerrufen kann.
+  check("Konto löschen mit fremdem Feld", outcome(await remove({ fremd: 1 })), [400, "invalid_request"]);
   check("Konto löschen", outcome(await remove()), [204, null]);
   check("Token gilt danach nicht mehr", outcome(await remove()), [401, "unauthorized"]);
   const { error } = await admin.auth.admin.getUserById(userId);
@@ -239,6 +250,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   Deno.addSignalListener(signal, () => stop.abort(new Error("abgebrochen")));
 }
 try {
+  await checkProviders();
   const token = await checkSignup();
   const [userId] = users;
   const sharing = await checkAccount(token);

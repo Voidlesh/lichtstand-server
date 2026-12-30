@@ -9,6 +9,7 @@ type LogEvent =
   | "profile_missing"
   | "profile_not_deleted"
   | "clients_not_deleted"
+  | "apple_not_revoked"
   | "finish_failed"
   | "change_unreadable"
   | "usage_missing";

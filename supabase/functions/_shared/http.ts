@@ -4,6 +4,9 @@ const STATUS = {
   invalid_request: 400,
   unauthorized: 401,
   blocked: 403,
+  /** Das Konto hat eine Stufe ohne KI, ein Einladungscode ändert das. */
+  invite_required: 403,
+  invite_invalid: 403,
   model_not_allowed: 403,
   address_not_allowed: 403,
   wrong_number: 403,
@@ -18,6 +21,8 @@ const STATUS = {
   change_closed: 409,
   started_before: 409,
   used_twice: 409,
+  invite_not_needed: 409,
+  too_many_connections: 409,
   code_expired: 410,
   request_expired: 410,
   area_too_large: 413,
@@ -25,6 +30,7 @@ const STATUS = {
   busy: 429,
   photo_limit: 429,
   quota_used: 429,
+  too_many_attempts: 429,
   internal: 500,
   // Nur als letztes Ereignis im Strom.
   refused: 502,
