@@ -45,6 +45,7 @@ Die genauen Aufrufe für die App stehen in der Absprache mit ihr, hier das Warum
 - **Alte Konten:** Derselbe Aufruf mit `link_identity: true` und dem App-Token verknüpft Apple mit einem anonymen Konto. Es bleibt dasselbe Konto mit Stufe, Freigaben und Verbindungen. Gehört das Apple-Konto schon zu einem anderen, kommt 422 `identity_already_exists` und nichts ändert sich. Je Konto geht ein Apple-Konto.
 - **Von Apple bleibt nur die Kennung (`sub`).** Trigger auf `auth.users` und `auth.identities` streichen E-Mail, Telefon und Metadaten, bevor sie gespeichert sind. Schickt Apple doch eine E-Mail mit, steht sie höchstens in der Antwort und im ersten Token dieser Anmeldung, also beim Nutzer selbst. Das ist auch ein Schutz: Supabase Auth hängt eine neue Anmeldung sonst von selbst an ein vorhandenes Konto mit derselben Adresse. Wer sie vorher besetzt, bekäme das fremde Konto.
 - **Löschen:** Der Server speichert kein Token von Apple. Die App schickt einen frischen Autorisierungscode, der Server tauscht ihn und widerruft das Ergebnis sofort. Gelöscht wird zuerst und immer. Danach heißt es `{"apple_revoked": true}` nur, wenn Apple es bestätigt hat. Fehlt der Schlüssel, der Code oder eine Antwort innerhalb von 10 s, steht dort `false` und im Protokoll `apple_not_revoked`. Der Nachtlauf und `konto-loeschen.ts` haben keinen Code und widerrufen nichts: Die Person kann es in den Einstellungen ihres iPhones selbst.
+- **Gesperrte Konten** dürfen sich löschen, das bleibt immer möglich, und eine Kennung behalten wir dafür nicht. Wer sich danach wieder mit Apple anmeldet, ist also nicht mehr gesperrt. Das neue Konto hat ohne Code keine KI. Bei Missbrauch deshalb mit dem Konto [auch den Code sperren](#konto-und-code-sperren), sonst löst ihn die Person einfach neu ein.
 - **Nach 180 Tagen ohne Kontakt** ist das Konto weg. Wer sich danach mit Apple anmeldet, bekommt ein neues ohne KI. Freigaben und Verbindungen sind fort, ein Code zählt neu.
 
 Seit Konten ohne Code entstehen, begrenzen das:
@@ -58,6 +59,8 @@ Seit Konten ohne Code entstehen, begrenzen das:
 | Codes raten | 10 falsche am Tag je Konto |
 
 Nicht begrenzt ist, wie oft ein Konto `PUT /sync` oder `GET /account` aufruft. 100 volle neue Konten am Tag wären rund 230 MB, die Datenbank im kostenlosen Tarif fasst 500 MB: Bei auffälligem Wachstum `daily_new_accounts` senken.
+
+Die 100 gelten für alle zusammen. Sind sie erreicht, auch durch jemanden mit vielen Apple-Konten, kommt bis Mitternacht (Berlin) niemand Neues ohne Code herein. Anheben wirkt sofort: `deno run -EN scripts/schalter.ts daily_new_accounts 300`.
 
 ### Einrichten
 
@@ -77,7 +80,7 @@ Das kann auch ein Agent mit Zugang zum Supabase-Projekt, in dieser Reihenfolge:
 
 Ist Apple vor Schritt 3 an, entsteht trotzdem kein Konto: Der alte Hook verlangt einen Code.
 
-**Rückweg:** `scripts/schalter.ts daily_new_accounts 0` stoppt neue Konten, vorhandene bleiben benutzbar. Apple als Anbieter ausschalten sperrt auch deren Anmeldung, laufende Sitzungen gelten weiter. Die Functions lassen sich auf den Stand davor zurücksetzen, die Migration bleibt: Alte Functions und alte Apps laufen damit.
+**Rückweg:** `scripts/schalter.ts daily_new_accounts 0` stoppt neue Konten, vorhandene bleiben benutzbar. Apple als Anbieter ausschalten sperrt auch deren Anmeldung, laufende Sitzungen gelten weiter. Die Functions lassen sich auf den Stand davor zurücksetzen, die Migration bleibt: Alte Functions und alte Apps laufen damit. Eine Lücke hat das: Alte Functions kennen `invite_required` nicht und antworten Konten ohne Code bei der KI mit 500 `internal`. Gebucht wird dabei nichts, einen Code einlösen geht dann auch nicht.
 
 ## Eigene KI verbinden
 
@@ -234,6 +237,18 @@ Die Seite zum Verbinden ist statisch und braucht kein Framework. `deno run -RW s
 
 `live.ts` prüft das laufende Projekt mit einem Wegwerf-Konto und erfundenen Werten: welche Anbieter an sind, Anmeldung ohne, mit falschem und mit verbrauchtem Code, `account`, einen Bereich übertragen und löschen, `ai`, die Zeile `research` in `switches`, gesperrte Tabellen und Funktionen, Konto löschen ohne Reste. Danach räumt es auf, auch nach Strg+C und wenn die SSH-Verbindung abreißt. Claude erreicht es nie: Eine gültige Frage stellt es nur, wenn der Schalter `ai` auf `off` steht, sonst nur eine leere, die der Server vor der Reservierung ablehnt. Es verbraucht 4 der 30 Anmeldungen je Stunde und IP. Ein Profil bei Anthropic, das dabei entsteht, löscht der nächste Aufruf von `account`.
 
+### Konto und Code sperren
+
+Im SQL-Editor, beides zusammen, solange es das Konto noch gibt. Mit ihm verschwindet, welchen Code es benutzt hat:
+
+```sql
+update public.accounts set blocked = true where user_id = '<Kennung>';
+update public.invites set uses_left = 0
+where code_hash in (select code_hash from public.redemptions where user_id = '<Kennung>');
+```
+
+Dasselbe gilt, wenn du nur die Stufe senkst (`tier = 'ohne_ki'` statt `blocked = true`): Mit einem anderen gültigen Code hebt sich das Konto wieder. Konten aus der Zeit vor Migration 0010 haben in `redemptions` keine Zeile. Bei ihnen geht auch der alte Code noch einmal, solange er Nutzungen hat, und welcher es war, steht nirgends: Dann alle offenen Codes sperren (`update public.invites set uses_left = 0`) und neue ausgeben.
+
 ## Am echten Projekt von Hand prüfen
 
 Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und können davon abweichen:
@@ -266,7 +281,7 @@ Die CI prüft den lokalen Stapel. Diese Einstellungen liegen im Dashboard und k�
 25. Ein anonymes Konto mit Apple verknüpfen: Kennung und Stufe bleiben. Die [Anleitung](https://supabase.com/docs/guides/auth/auth-identity-linking) nennt „Allow manual linking“ als Voraussetzung, im Quelltext von Supabase Auth (2.200 und 2.201) hängt dieser Weg nicht daran. Kommt `manual_linking_disabled`, muss es an. Damit öffnen sich zwei Wege mit dem Token der App: einen weiteren Anbieter über den Browser verknüpfen, was ohne eingeschalteten Anbieter nicht geht, und eine Verknüpfung lösen, wenn eine zweite da ist.
 26. Konto mit Apple löschen: Die Antwort ist `{"apple_revoked": true}`, und auf dem iPhone fehlt die App unter Einstellungen, Name, „Mit Apple anmelden“.
 
-Bekannt und ohne Folgen: Ein App-Token kann `PUT /auth/v1/user` aufrufen. Metadaten, E-Mail und Telefon streicht dabei ein Trigger, ein neues Konto entsteht nicht. Der Server liest diese Felder nie, dabei muss es bleiben.
+Bekannt und ohne Folgen: Ein App-Token kann `PUT /auth/v1/user` aufrufen. Metadaten, E-Mail und Telefon streicht dabei ein Trigger auf `auth.users` und `auth.identities`, ein neues Konto entsteht nicht. Nicht erfasst ist `auth.one_time_tokens.relates_to`: Trägt jemand auf diesem Weg selbst eine Adresse ein, kann sie dort stehen, bis das Konto gelöscht ist. Beim Anmelden mit Apple entsteht dort nichts. Der Server liest diese Felder nie, dabei muss es bleiben.
 
 ## Was noch fehlt
 

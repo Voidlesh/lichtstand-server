@@ -154,6 +154,7 @@ begin
   v_tier := intern.entitlement(p_user);
 
   -- Die Antwort ging verloren und die App fragt noch einmal. Eine von Hand gesenkte Stufe kommt so nicht zurück.
+  -- Konten aus der Zeit vor dieser Migration haben in redemptions keine Zeile, dort hilft nur, den Code zu sperren.
   if v_tier.weekly_microusd > 0 and exists (
     select from public.redemptions where user_id = p_user and code_hash = p_code_hash
   ) then

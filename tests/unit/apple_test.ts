@@ -98,6 +98,20 @@ Deno.test("Apple: Der Code eines anderen Apple-Kontos widerruft nichts", () =>
     );
   }));
 
+Deno.test("Apple: Kommt beim Tausch kein Token zum Widerrufen, ist nichts widerrufen", () =>
+  withApple(async (apple) => {
+    const sub = newSub();
+    for (const refresh_token of [undefined, null, "", 5]) {
+      apple.received.length = 0;
+      apple.exchangeFields = { refresh_token };
+      const lines = await captured(async () =>
+        assertEquals(await revokeApple(apple.code(sub), [sub]), false, String(refresh_token))
+      );
+      assertEquals(lines, LOGGED);
+      assertEquals(apple.received.map(({ path }) => path), ["/auth/token"]);
+    }
+  }));
+
 Deno.test("Apple: Abgelehnt oder gestört ist nie „widerrufen“, das Protokoll nennt nichts davon", () =>
   withApple(async (apple) => {
     const sub = newSub();

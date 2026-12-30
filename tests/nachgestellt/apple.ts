@@ -59,6 +59,8 @@ export class FakeApple {
   readonly revoked: string[] = [];
   /** Statt einer Antwort: Status für diesen Pfad, oder es kommt nie eine. */
   broken: { path: string; status: number | "silent" } | null = null;
+  /** Überschreibt Felder in der Antwort auf den Tausch, `undefined` lässt eines weg. */
+  exchangeFields: Record<string, unknown> = {};
   /** Lässt offene Antworten los, damit der Server enden kann. */
   readonly stop: () => void;
   private readonly stopped: Promise<void>;
@@ -141,6 +143,7 @@ export class FakeApple {
       expires_in: 3600,
       refresh_token,
       id_token: await idToken({ sub }),
+      ...this.exchangeFields,
     });
   }
 }

@@ -2140,6 +2140,14 @@ const probes: Probe[] = [
     ),
   },
   {
+    guard: "Widerruf: Ohne Token von Apple ist nichts erledigt",
+    file: "unit/apple",
+    test: "Apple: Kommt beim Tausch",
+    ...editFile("account/apple.ts", 'typeof refresh_token !== "string" || refresh_token === ""', "false", {
+      restart: false,
+    }),
+  },
+  {
     guard: "Widerruf: Abgelehnt heißt nie erledigt",
     file: "unit/apple",
     test: "Apple: Abgelehnt oder gestört",

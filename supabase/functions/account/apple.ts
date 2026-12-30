@@ -43,6 +43,8 @@ async function revoke(client: AppleClient, code: string, appleIds: string[]): Pr
   // Kommt gerade direkt von Apple, deshalb ohne Prüfung der Unterschrift. Der Code eines anderen Apple-Kontos
   // widerruft nichts, sonst hieße es fälschlich „erledigt“.
   if (appleIds.length !== 1 || decodeJwt(id_token).sub !== appleIds[0]) return false;
+  // Auf ein unbekanntes Token antwortet Apple beim Widerruf auch mit 200, „undefined“ gälte sonst als erledigt.
+  if (typeof refresh_token !== "string" || refresh_token === "") return false;
   const revoked = await post("/auth/revoke", { token: refresh_token, token_type_hint: "refresh_token" });
   return revoked.status === 200;
 }

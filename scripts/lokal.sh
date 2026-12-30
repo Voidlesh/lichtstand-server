@@ -45,8 +45,13 @@ docker run -d --name lichtstand-apple --network supabase_network_lichtstand-serv
 auth=supabase_auth_lichtstand-server
 docker cp .apple.lokal/cert.pem "$auth:/etc/ssl/certs/lichtstand-apple.pem"
 docker restart "$auth" > /dev/null
-for _ in $(seq 60); do
-  curl -fsS -o /dev/null http://127.0.0.1:54321/auth/v1/health && break
+for attempt in $(seq 60); do
+  curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:54321/auth/v1/health && break
+  if [ "$attempt" = 60 ]; then
+    echo "FEHLER: Supabase Auth antwortet nach dem Neustart mit dem Zertifikat nicht (60 Versuche)."
+    docker logs --tail 20 "$auth"
+    exit 1
+  fi
   sleep 0.5
 done
 (umask 077 && supabase status -o env > .env.lokal)

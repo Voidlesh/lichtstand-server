@@ -171,8 +171,8 @@ test("Modell: nur erlaubte Paare, bei chat zählt die Stufe", async () => {
   assertEquals(outcome(await begin(user, { kind: "meal", model: OPUS })), "model_not_allowed");
   assertEquals(outcome(await begin(user, { kind: "anderes" })), "model_not_allowed");
   assertEquals(outcome(await begin(user, { model: "claude-anderes" })), "model_not_allowed");
-  await sql`insert into public.tiers values ('test_klein', 1500000, 30, '{standard}', true, true, true)
-    on conflict do nothing`;
+  await sql`insert into public.tiers (id, rank, weekly_microusd, photos_per_day, models, sync, mcp_read, mcp_write)
+    values ('test_klein', 1, 1500000, 30, '{standard}', true, true, true) on conflict do nothing`;
   await sql`update public.accounts set tier = 'test_klein' where user_id = ${user}`;
   assertEquals(outcome(await begin(user, { model: OPUS })), "model_not_allowed");
   assertEquals(outcome(await begin(user)), "ok");
