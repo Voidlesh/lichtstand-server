@@ -68,7 +68,7 @@ Nur der Besitzer, weil es seine Anmeldung bei Apple braucht:
 
 Das kann auch ein Agent mit Zugang zum Supabase-Projekt, in dieser Reihenfolge:
 
-3. `supabase db push --dry-run` zeigt nur `0010_apple_konten.sql`, dann `supabase db push`.
+3. `supabase db push --remote --dry-run` zeigt nur `0010_apple_konten.sql`, dann `supabase db push --remote --yes`.
 4. `supabase functions deploy --use-api`.
 5. `supabase secrets set APPLE_CLIENT_ID=<Bundle ID> APPLE_TEAM_ID=<Team ID> APPLE_KEY_ID=<Key ID> APPLE_PRIVATE_KEY="$(cat AuthKey_….p8)"`. Fehlt der Schlüssel noch, geht alles andere trotzdem, nur der Widerruf nicht.
 6. `scripts/live.ts` muss „alles grün“ melden.
@@ -203,7 +203,7 @@ Veröffentlicht wird mit `supabase functions deploy --use-api` (CLI 3.8.0, ohne 
 
 Immer in dieser Reihenfolge:
 
-1. `supabase db push`.
+1. `supabase db push --remote --yes`, vorher mit `--dry-run`. Ohne `--remote` meint CLI 3.8.0 den lokalen Stapel.
 2. Beim ersten Mal `deno run -EN scripts/schalter.ts` ohne Angaben: `ai`, `mcp` und `research` stehen auf `off`. Migration 0009 schaltet alle drei aus. Steht eines auf `on`, erst ausschalten.
 3. `supabase functions deploy --use-api`. Erst danach bewusst einschalten, was laufen soll.
 
@@ -212,7 +212,7 @@ Umgekehrt träfen neue Functions auf alte Tabellen: Ohne Migration 0009 prüft z
 Drei Fallen am echten Projekt:
 
 - **Nie `supabase config push`.** [config.toml](supabase/config.toml) beschreibt den lokalen Stapel: Der Befehl würde `site_url` auf `127.0.0.1` setzen und den OAuth-Server samt offener Anmeldung einschalten.
-- `supabase db push` und `functions deploy` brauchen die Datei aus `signing_keys_path`, die es nur lokal gibt. Beide in einer Wegwerf-Kopie des Repos ausführen, in der diese Zeile fehlt.
+- `supabase db push --remote` und `functions deploy` brauchen die Datei aus `signing_keys_path`, die es nur lokal gibt. Beide in einer Wegwerf-Kopie des Repos ausführen, in der diese Zeile fehlt.
 - **Nie aus dem Ordner veröffentlichen, in dem die Gegenprobe lief.** Sie baut Schutzstellen vorübergehend aus, nach einem Abbruch kann eine fehlen. Immer eine frische Kopie von `main` nehmen.
 
 Im kostenlosen Tarif kann Supabase ein Projekt nach 7 Tagen mit wenig Aktivität [anhalten](https://supabase.com/docs/guides/deployment/going-into-prod). Dann steht auch der Nachtlauf, und die Löschfristen (7, 30, 90, 180 Tage) halten nicht.
