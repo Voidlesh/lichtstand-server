@@ -94,6 +94,10 @@ const CHANGE = "public.change_connection(uuid, uuid, text[], text[])";
 const NIGHT = "intern.nightly(timestamptz)";
 const REPORT = "public.report_change(uuid, uuid, text, text)";
 const DISCARD = "intern.discard_changes()";
+const HOOK = "intern.check_invite(jsonb)";
+const CREATE = "intern.create_account()";
+const IS_APPLE = "intern.is_apple(jsonb, boolean)";
+const REDEEM = "intern.redeem_invite(uuid, text, timestamptz)";
 
 const probes: Probe[] = [
   {
@@ -1967,6 +1971,195 @@ const probes: Probe[] = [
     file: "aendern",
     test: "Dreimal abgelehnt",
     ...edit(ADD, ["d.target = v_target.id", "d.connection_id = p_connection"]),
+  },
+  {
+    guard: "Apple: Hook glaubt nur Supabase Auth, nicht der App",
+    file: "apple",
+    test: "Apple nur behauptet",
+    ...both(
+      edit(HOOK, ["-> 'app_metadata'", "-> 'user_metadata'"]),
+      edit(IS_APPLE, ["and not p_is_anonymous", ""]),
+    ),
+  },
+  {
+    guard: "Apple: Trigger glaubt nur Supabase Auth, nicht der App",
+    file: "apple",
+    test: "Apple nur behauptet",
+    ...both(
+      edit(CREATE, ["intern.is_apple(new.raw_app_meta_data", "intern.is_apple(new.raw_user_meta_data"]),
+      both(
+        edit("intern.strip_user()", [
+          "new.raw_user_meta_data := jsonb_build_object",
+          "perform jsonb_build_object",
+        ]),
+        edit(IS_APPLE, ["and not p_is_anonymous", ""]),
+      ),
+    ),
+  },
+  {
+    guard: "Apple: keine E-Mail in users",
+    file: "apple",
+    test: "Von Apple bleibt nur",
+    ...edit("intern.strip_user()", ["new.email := null;", ""]),
+  },
+  {
+    guard: "Apple: keine E-Mail in den Metadaten",
+    file: "apple",
+    test: "Von Apple bleibt nur",
+    ...edit("intern.strip_user()", [
+      "new.raw_user_meta_data := jsonb_build_object",
+      "perform jsonb_build_object",
+    ]),
+  },
+  {
+    guard: "Apple: keine E-Mail in identities",
+    file: "apple",
+    test: "Von Apple bleibt nur",
+    ...edit("intern.strip_identity()", [
+      "new.identity_data := jsonb_build_object",
+      "perform jsonb_build_object",
+    ]),
+  },
+  {
+    guard: "Apple: Eine E-Mail führt nie in ein fremdes Konto",
+    file: "apple",
+    test: "Wer die E-Mail zuerst besetzt",
+    ...edit("intern.strip_user()", ["new.email := null;", ""]),
+  },
+  {
+    guard: "Apple: Tagesgrenze im Trigger",
+    file: "apple",
+    test: "Grenze für neue Konten",
+    ...edit(CREATE, ["raise exception 'signups_full'", "null"]),
+  },
+  {
+    guard: "Apple: Tagesgrenze zählt nacheinander",
+    file: "apple",
+    test: "Grenze für neue Konten",
+    ...edit(CREATE, ["perform pg_advisory_xact_lock(hashtext('daily_new_accounts'));", ""], [
+      "insert into public.accounts (user_id, tier) values (new.id, 'ohne_ki');",
+      "perform pg_sleep(1); insert into public.accounts (user_id, tier) values (new.id, 'ohne_ki');",
+    ]),
+  },
+  {
+    guard: "Apple: Hook nennt die volle Tagesgrenze",
+    file: "apple",
+    test: "Grenze für neue Konten",
+    ...edit(HOOK, ["if intern.may_open_account() then", "if true then"]),
+  },
+  {
+    guard: "Einlösen: ein Konto nach dem anderen",
+    file: "apple",
+    test: "Gleichzeitig eingelöst",
+    ...edit(REDEEM, ["where user_id = p_user for update;", "where user_id = p_user; perform pg_sleep(0.3);"]),
+  },
+  {
+    guard: "Einlösen: Die letzte Nutzung wird beim Abziehen noch einmal geprüft",
+    file: "apple",
+    test: "Gleichzeitig eingelöst",
+    ...edit(REDEEM, [
+      "update public.invites set uses_left = uses_left - 1 where code_hash = p_code_hash and uses_left > 0;",
+      "perform pg_sleep(0.3); update public.invites set uses_left = greatest(uses_left - 1, 0) where code_hash = p_code_hash;",
+    ]),
+  },
+  {
+    guard: "Einlösen: Ein Code zählt je Konto einmal",
+    file: "apple",
+    test: "Code einlösen",
+    ...edit(REDEEM, ["if v_tier.weekly_microusd > 0 and exists", "if false and exists"]),
+  },
+  {
+    guard: "Einlösen: Eine bessere Stufe bleibt",
+    file: "apple",
+    test: "Eine bessere Stufe",
+    ...edit(REDEEM, ["v_new.rank <= v_tier.rank", "false"]),
+  },
+  {
+    guard: "Einlösen: Der Code vom Anlegen zählt mit",
+    file: "apple",
+    test: "Eine von Hand gesenkte",
+    ...edit(CREATE, ["insert into public.redemptions (user_id, code_hash) values (new.id, v_hash);", ""]),
+  },
+  {
+    guard: "Einlösen: Raten ist begrenzt",
+    file: "apple",
+    test: "Raten:",
+    ...edit(REDEEM, [">= 10 then", ">= 1000 then"]),
+  },
+  {
+    guard: "Einlösen: nicht gesperrt",
+    file: "apple",
+    test: "Einlösen: nur mit Token",
+    ...edit(REDEEM, ["if v_account.blocked then", "if false then"]),
+  },
+  {
+    guard: "Ohne Code eigene Antwort der KI",
+    file: "apple",
+    test: "Ohne Code sagt die KI",
+    ...edit(BEGIN, ["v_tier.weekly_microusd = 0", "false"]),
+  },
+  {
+    guard: "Ohne KI kein Profil bei Anthropic",
+    file: "apple",
+    test: "Anthropic erfährt erst",
+    ...editFile("account/account.ts", "if (!account.needs_invite) inBackground", "inBackground"),
+  },
+  {
+    guard: "Je Konto ein Apple-Konto",
+    file: "apple",
+    test: "Je Konto höchstens",
+    ...edit("intern.strip_identity()", ["raise exception 'apple_already_linked'", "null"]),
+  },
+  {
+    guard: "Übertragen zählt als Kontakt",
+    file: "apple",
+    test: "Wer nur abgleicht",
+    ...edit(SAVE, ["set last_seen = v_day", "set last_seen = last_seen"]),
+  },
+  {
+    guard: "Grenze für Verbindungen",
+    file: "apple",
+    test: "Höchstens 20 Verbindungen",
+    ...editFile("connect/pairings.ts", "(count ?? 0) >= MAX_CONNECTIONS", "false"),
+  },
+  {
+    guard: "Löschen: Eine falsche Anfrage löscht nichts",
+    file: "apple",
+    test: "Löschen: Das Konto ist weg",
+    ...editFile("account/account.ts", "code.length > 0 && code.length <= 2000 ? code : reject()", "code"),
+  },
+  {
+    guard: "Widerruf: Der Code eines anderen Apple-Kontos zählt nicht",
+    file: "unit/apple",
+    test: "Apple: Der Code eines anderen",
+    ...editFile(
+      "account/apple.ts",
+      "if (appleIds.length !== 1 || decodeJwt(id_token).sub !== appleIds[0]) return false;",
+      "decodeJwt(id_token);",
+      { restart: false },
+    ),
+  },
+  {
+    guard: "Widerruf: Ohne Token von Apple ist nichts erledigt",
+    file: "unit/apple",
+    test: "Apple: Kommt beim Tausch",
+    ...editFile("account/apple.ts", 'typeof refresh_token !== "string" || refresh_token === ""', "false", {
+      restart: false,
+    }),
+  },
+  {
+    guard: "Widerruf: Abgelehnt heißt nie erledigt",
+    file: "unit/apple",
+    test: "Apple: Abgelehnt oder gestört",
+    ...editFile("account/apple.ts", "return revoked.status === 200;", "return true;", { restart: false }),
+  },
+  {
+    guard: "Widerruf: Ohne Schlüssel heißt es nie erledigt",
+    file: "unit/apple",
+    test: "Apple: Fehlt etwas",
+    ...editFile("account/apple.ts", '  log("apple_not_revoked");\n  return false;', "  return true;", {
+      restart: false,
+    }),
   },
 ];
 

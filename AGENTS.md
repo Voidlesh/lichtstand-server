@@ -3,12 +3,17 @@
 - Kommentare und Doku deutsch und knapp, Bezeichner englisch.
 - Nie direkt auf `main` arbeiten, gemergt wird nur auf Ansage des Nutzers.
 - Stapel, Docker und Tests laufen in der CI, nie auf dem Live-Server.
-- Sperren in SQL immer in der Reihenfolge `accounts`, dann `requests`, `spend` oder `pairings`, `connections`, `changes`.
+- Sperren in SQL immer in der Reihenfolge `accounts`, dann `invites` oder `requests`, `spend` oder `pairings`, `connections`, `changes`.
 - Eine gemergte Migration wird nicht mehr geändert, sondern durch eine neue ergänzt.
 
 | Regel | erzwungen durch |
 |---|---|
-| Ohne gültigen Einladungscode kein Konto, auch ohne Hook | `anmelden_test.ts`, Gegenprobe |
+| Ohne gültigen Einladungscode kein anonymes Konto, auch ohne Hook | `anmelden_test.ts`, Gegenprobe |
+| Ein Konto ohne Code gibt es nur mit Apple und nur ohne KI. Als Beleg gilt allein `raw_app_meta_data`, nie etwas aus `user_metadata` | `intern.is_apple`, `apple_test.ts` („Apple nur behauptet“, „Ohne Code sagt die KI“), Gegenprobe |
+| Von Apple wird nur `sub` gespeichert, nie eine E-Mail. Sonst hängt Supabase Auth ein Konto an ein fremdes mit derselben Adresse | Trigger `strip_user` und `strip_identity`, `apple_test.ts`, Gegenprobe |
+| Ein Code zählt je Konto einmal, zieht nie zu viel ab und senkt nie eine Stufe. Raten ist begrenzt | `intern.redeem_invite`, `apple_test.ts` (auch gleichzeitig), Gegenprobe |
+| „Widerrufen“ heißt es beim Löschen nur nach der Bestätigung von Apple, gelöscht wird immer | `apple.ts`, `unit/apple_test.ts`, `apple_test.ts`, Gegenprobe |
+| Neue Stufe: `rank` sagt, welche die bessere ist | Spalte ohne Vorgabe |
 | Tabellen und Funktionen in `public` sind nur für `service_role` offen, neue eingeschlossen | `schnittstelle_test.ts` (Schleife), `scripts/rechte.sql`, Gegenprobe |
 | Jede neue Tabelle: RLS an, keine Policy, Recht für `service_role` in derselben Migration | `scripts/pruefe.sh`, `scripts/rechte.sql` |
 | Vor jedem Aufruf der KI `beginRequest`, danach `finishRequest` in `EdgeRuntime.waitUntil` | `ausgaben_test.ts`, `ki_test.ts`, Gegenprobe. Fehlt nur `waitUntil`, bleibt der Test lokal grün: Durchsicht |

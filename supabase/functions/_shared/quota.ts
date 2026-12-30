@@ -7,6 +7,10 @@ export type RequestKind = "chat" | "meal" | "cards" | "research";
 
 export interface AccountState {
   blocked: boolean;
+  /** Stufe ohne KI: Erst ein Einladungscode schaltet sie frei. */
+  needs_invite: boolean;
+  /** Mit einem Apple-Konto verknüpft. */
+  apple: boolean;
   features: { ai: boolean; sync: boolean; mcp_read: boolean; mcp_write: boolean };
   models: string[];
   quota: { used: number; resets_at: string };

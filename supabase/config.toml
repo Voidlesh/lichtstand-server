@@ -46,12 +46,20 @@ enable_manual_linking = false
 
 [auth.rate_limit]
 anonymous_users = 30
+# Zählt auch jede Anmeldung mit Apple, je IP in 5 Minuten.
+token_refresh = 150
 
 [auth.email]
 enabled = false
 
 [auth.sms]
 enabled = false
+
+# „Mit Apple anmelden“ in der App, ohne Weg über den Browser. `client_id` ist die Kennung der App (Bundle ID), ein
+# Secret braucht Supabase dafür nicht.
+[auth.external.apple]
+enabled = true
+client_id = "de.example.lichtstand"
 
 [auth.hook.before_user_created]
 enabled = true

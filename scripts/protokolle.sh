@@ -12,8 +12,8 @@ trap 'rm -rf "$work"' EXIT
 grep -E '^([A-HJKMNP-Z2-9]{5}-?[A-HJKMNP-Z2-9]{5}|[A-HJKMNP-Z2-9]{4}-?[A-HJKMNP-Z2-9]{4})$' .geheim.lokal > "$work/codes" || true
 grep -vxFf "$work/codes" .geheim.lokal > "$work/token" || true
 sed -nE 's/^SECRET_KEY="?([^"]+)"?$/\1/p' .env.lokal > "$work/key"
-sed -nE 's/^DATA_KEY=(.+)$/\1/p' supabase/functions/.env >> "$work/key"
-[ "$(wc -l < "$work/key")" = 2 ] || { echo "FEHLER: SECRET_KEY oder DATA_KEY nicht gefunden."; exit 1; }
+sed -nE 's/^(DATA_KEY|APPLE_PRIVATE_KEY)=(.+)$/\2/p' supabase/functions/.env >> "$work/key"
+[ "$(wc -l < "$work/key")" = 3 ] || { echo "FEHLER: SECRET_KEY, DATA_KEY oder APPLE_PRIVATE_KEY nicht gefunden."; exit 1; }
 echo 'GEHEIM-' > "$work/inhalt"
 for kind in codes token key; do
   [ -s "$work/$kind" ] || { echo "FEHLER: nichts zum Suchen ($kind), zuerst die Integrationstests laufen lassen."; exit 1; }
@@ -31,7 +31,7 @@ for container in $(docker ps -aq); do
   done
   # Unsere Functions müssen dort überhaupt protokollieren, sonst beweist die Suche nichts.
   case $name in *edge_runtime*)
-    for event in request answer anthropic_error profile_missing profile_not_deleted; do
+    for event in request answer anthropic_error profile_missing profile_not_deleted apple_not_revoked; do
       grep -q "\"event\":\"$event\"" "$log" || { echo "FEHLER: keine Zeile $event in $name"; fail=1; }
     done ;;
   esac

@@ -13,6 +13,8 @@ const allowed: Record<string, RegExp> = {
   mcp_url: /^https?:\/\/[a-z0-9.:-]+\/functions\/v1\/mcp$/,
   monthly_cap_microusd: amount,
   daily_cap_microusd: amount,
+  // Konten ohne Einladungscode (Apple) je Tag, 0 heißt keine neuen.
+  daily_new_accounts: amount,
 };
 
 const [key, value] = Deno.args;
@@ -20,7 +22,7 @@ if (key !== undefined && !(value !== undefined && Object.hasOwn(allowed, key) &&
   fail(
     `Erlaubt: ${
       Object.keys(allowed).join(", ")
-    }. Wert: on oder off, bei Grenzen Mikrodollar als ganze Zahl, ` +
+    }. Wert: on oder off, bei Grenzen eine ganze Zahl (bei _microusd Mikrodollar), ` +
       "bei mcp_url <Projekt>/functions/v1/mcp.",
   );
 }

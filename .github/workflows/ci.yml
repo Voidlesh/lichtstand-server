@@ -11,9 +11,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Ein einziger Job, weil private Minuten je Job aufgerundet werden.
+  # Ein einziger Job, damit der Stapel nur einmal startet.
   pruefen:
     runs-on: ubuntu-latest
+    # Gemessen am 30.12.2026 mit 284 Gegenproben: 13 Minuten.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,10 +38,11 @@ jobs:
         run: deno task browser
       - name: Seite im Browser
         run: deno task seite
-      - name: Gegenprobe (ohne Schutz muss der Test rot werden)
-        run: deno task gegenprobe
+      # Vor der Gegenprobe: Ohne einen Schutz darf dort stehen, was sonst nie hineinkommt.
       - name: Keine Codes, Token, Schlüssel oder Inhalte in den Protokollen
         run: scripts/protokolle.sh
+      - name: Gegenprobe (ohne Schutz muss der Test rot werden)
+        run: deno task gegenprobe
       - name: Protokolle bei Fehler
         if: failure()
         run: for c in $(docker ps -q); do docker inspect -f '{{.Name}}' "$c"; docker logs --tail 40 "$c" 2>&1; done

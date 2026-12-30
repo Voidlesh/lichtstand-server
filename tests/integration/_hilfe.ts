@@ -53,6 +53,7 @@ export async function reset(): Promise<void> {
   await setSwitch("mcp_url", `${API}/functions/v1/mcp`);
   await setSwitch("daily_cap_microusd", "3000000");
   await setSwitch("monthly_cap_microusd", "20000000");
+  await setSwitch("daily_new_accounts", "100000");
 }
 
 export async function setSwitch(key: string, value: string): Promise<void> {
@@ -65,12 +66,12 @@ export async function noteSecrets(...values: string[]): Promise<void> {
   await Deno.writeTextFile(".geheim.lokal", values.map((value) => `${value}\n`).join(""), { append: true });
 }
 
-export async function invite(uses = 1, expiresInSeconds = 3600): Promise<string> {
+export async function invite(uses = 1, expiresInSeconds = 3600, tier = "alle"): Promise<string> {
   const code = newCode();
   await noteSecrets(code, code.replace("-", ""));
   const expires = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
   await sql`insert into public.invites (code_hash, tier, uses_left, expires_at)
-    values (${await hashCode(code)}, 'alle', ${uses}, ${expires})`;
+    values (${await hashCode(code)}, ${tier}, ${uses}, ${expires})`;
   return code;
 }
 
