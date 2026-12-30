@@ -11,12 +11,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Ein einziger Job, weil private Minuten je Job aufgerundet werden.
+  # Ein einziger Job, damit der Stapel nur einmal startet.
   pruefen:
     runs-on: ubuntu-latest
-    # Der ganze Lauf brauchte im Codespace (2 Kerne) 14 Minuten mit 213 Gegenproben, mit 284 sind es gerechnet rund 19.
-    # Auf Actions ist er nie gemessen, deshalb gut das Doppelte.
-    timeout-minutes: 45
+    # Gemessen am 30.12.2026 mit 284 Gegenproben: 13 Minuten.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
